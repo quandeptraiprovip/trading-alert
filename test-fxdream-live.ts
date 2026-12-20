@@ -554,8 +554,68 @@ function testImageRenders(): void {
     entry: 99.3, stop: 100.36, target: 94, partial: 98.24, marks: [], signalTime: candles[91].openTime, footer: ["a", "b"],
   });
   assert.ok(svg.startsWith("<svg") && svg.includes("Đỉnh thấp dần"));
+  assert.ok(svg.includes("VOL (vàng = ≥2× trung vị)"), "ảnh phải có panel cột Volume");
   const png = renderPng(svg);
   assert.ok(png && png.length > 1000 && png.subarray(1, 4).toString() === "PNG", "resvg phải ra PNG");
+}
+
+/**
+ * Nhánh thứ 5 `vol-define-retest`: MẶC ĐỊNH BẬT, chạy độc lập kể cả khi tắt 4 nhánh cũ,
+ * gắn sẵn nhãn cảm giác `feel`, và LUÔN HỎI Ý kể cả ban đêm (00:00–06:00 VN).
+ */
+async function testVolDefineBranchDefaultOnAndAlwaysAsksAtNight(): Promise<void> {
+  // 140 nến đi ngang quanh 100 -> nến 140 cây vol bự phá vỡ lên 103.5 -> rời trên zoneNear (101.75) -> hồi chạm rồi bật vol bảo vệ tại nến 144 (đóng lúc 01:00 VN)
+  const triggerIdx = 144;
+  // Đặt sao cho nến 144 đóng lúc 01:00 VN (18:00 UTC)
+  const closeAt01Vn = Date.UTC(2026, 0, 10, 18, 0);
+  const baseTime = closeAt01Vn - (triggerIdx + 1) * M15;
+  const bars: Bar[] = [];
+  for (let i = 0; i < 140; i++) {
+    const p = 100 + Math.sin(i * 0.25) * 0.3;
+    bars.push({ open: p, high: p + 0.35, low: p - 0.35, close: p + 0.05, volume: 100 });
+  }
+  // 140: cây vol bự phá vỡ dứt khoát (body 3.4 >> 1.1*ATR, vol 400 >= 2.4*100, close top 30%)
+  // zoneNear = (100.1 + 103.5)/2 = 101.8, invalidation = 99.9
+  bars.push({ open: 100.1, high: 103.7, low: 99.9, close: 103.5, volume: 400 });
+  // 141..142: rời hẳn trên zoneNear 101.8
+  bars.push({ open: 103.5, high: 104.2, low: 102.6, close: 103.8, volume: 110 });
+  bars.push({ open: 103.8, high: 104.0, low: 102.4, close: 102.7, volume: 105 });
+  // 143: hồi xuống chạm vùng bảo vệ 101.8 (low 101.5 <= 101.8, không đóng thủng 99.9)
+  bars.push({ open: 102.7, high: 102.8, low: 101.5, close: 101.7, volume: 115 });
+  // 144 (trigger): bật xanh từ vùng bảo vệ kèm vol 200 (>= 1.2x medVol12), đóng 102.9 > 101.8, clv >= 0.6
+  bars.push({ open: 101.7, high: 103.1, low: 101.4, close: 102.9, volume: 200 });
+  // 145: nến khớp & chạy tiếp
+  bars.push({ open: 102.9, high: 103.6, low: 102.5, close: 103.4, volume: 120 });
+
+  const candles: Candle[] = bars.map((b, i) => ({
+    openTime: baseTime + i * M15, open: b.open, high: b.high, low: b.low, close: b.close,
+    volume: b.volume ?? 100, quoteVolume: b.volume ?? 100, takerBuyVolume: (b.volume ?? 100) / 2,
+  }));
+  assert.equal(isNightVn(candles[triggerIdx].openTime + M15), true, "fixture phải đóng vào ban đêm VN");
+
+  const allOldOff = { ...PARAMS, enableLowerHighBranch: false };
+  let asked = 0;
+  const { fx, journal } = await replay(
+    candles,
+    triggerIdx - 1,
+    async (f, id) => { asked++; await f.decide(id, true); },
+    undefined,
+    allOldOff,
+    { symbol: "xauusdt", stateName: "fxdream-xauusdt" },
+  );
+  const p = fx.snapshot().proposals[0];
+  assert.ok(p, "nhánh vol-define-retest mặc định bật phải phát đề nghị");
+  assert.equal(p.branch, "vol-define-retest");
+  assert.equal(p.kind, "market");
+  assert.equal(p.dir, "long");
+  assert.equal(p.auto, false, "vol-define-retest phải luôn hỏi ý kể cả ban đêm");
+  assert.equal(asked, 1);
+  assert.ok(p.feel, "đề nghị phải có nhãn cảm giác bối cảnh `feel`");
+  // XAU dùng TP 6R
+  const rr = Math.abs(p.target - p.entry) / Math.abs(p.entry - p.stop);
+  assert.ok(rr > 5.8 && rr < 6.2, `vàng vol-define-retest phải đặt TP 6R, được ${rr.toFixed(2)}R`);
+  const opened = journal.find((e) => e.event === "opened");
+  assert.ok(opened && opened.branch === "vol-define-retest", "journal phải ghi nhận đúng branch");
 }
 
 (async () => {
@@ -584,6 +644,7 @@ function testImageRenders(): void {
   await testCancelEdit();
   await testUndefinedOptionsKeepDefaults();
   await testReopenHourAsksAndClosedBarsDropped();
+  await testVolDefineBranchDefaultOnAndAlwaysAsksAtNight();
   testImageRenders();
   console.log("FX Dream live tests: OK");
 })().catch((err) => {

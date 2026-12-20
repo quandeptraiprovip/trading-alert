@@ -46,6 +46,14 @@ import {
   runKeyVolumeCandidates,
 } from "./key-volume";
 import {
+  detectFeelSignals,
+  evaluateFeelContextAt,
+  FeelContextTags,
+  feelParamsFor,
+  FeelSignal,
+  formatFeelLine,
+} from "./fxdream-feel";
+import {
   InlineButton,
   TelegramCallback,
   TelegramConfig,
@@ -85,13 +93,14 @@ export interface FxVenue {
 type Dir = "long" | "short";
 type Kind = "market" | "limit";
 type ProposalStatus = "pending" | "approved" | "rejected" | "expired" | "failed" | "skipped";
+export type FxBranch = KeyVolumeEntryPlan["branch"] | "vol-define-retest";
 
 export interface FxProposal {
   id: string;
   planId: string;
   kind: Kind;
   dir: Dir;
-  branch: KeyVolumeEntryPlan["branch"];
+  branch: FxBranch;
   keyPrice: number | null;
   entry: number;
   stop: number;
@@ -109,6 +118,8 @@ export interface FxProposal {
   edited?: ("entry" | "sl" | "tp")[];
   /** Thất bại vì sàn báo lỗi (không phải vì luật) — còn hạn thì được bấm 🔁 Thử lại. */
   retryable?: boolean;
+  /** Nhãn cảm giác bối cảnh (Daily chain/vị trí/sệ/V-shape/phiên) — thuần hiển thị hỗ trợ duyệt. */
+  feel?: FeelContextTags;
 }
 
 interface FxWorking {
@@ -140,7 +151,7 @@ interface FxPosition {
   slAlgoId: number | null;
   openedAt: number;
   riskUsd: number;
-  branch: KeyVolumeEntryPlan["branch"];
+  branch: FxBranch;
   /** Đề nghị dời SL trailing đang chờ bạn trả lời. */
   trailAsk?: FxTrailAsk | null;
   /** Lúc mở nến swing trailing gần nhất đã xét — mỗi swing chỉ hỏi một lần, như backtest. */
@@ -185,6 +196,8 @@ export interface FxDreamLiveOptions {
   stateName?: string;
   /** true nếu nến mở lúc `ms` rơi vào giờ thị trường đóng cửa — nến đó bị bỏ. Mặc định: không bao giờ. */
   marketClosed?: (ms: number) => boolean;
+  /** Bật nhánh thứ 5 `vol-define-retest` (mặc định: true). Nhánh này luôn hỏi duyệt, không tự vào ban đêm. */
+  enableVolDefine?: boolean;
 }
 
 const M15 = TF_MS["15m"];
@@ -202,11 +215,12 @@ const LIQ_BUFFER = 1.5;
 /** Phần ký quỹ duy trì + phí bị trừ khỏi khoảng thanh lý (ISOLATED ≈ 1/đòn bẩy − tỉ lệ này); để rộng cho chắc. */
 const MAINT_MARGIN = 0.01;
 
-const BRANCH_LABEL: Record<KeyVolumeEntryPlan["branch"], string> = {
+const BRANCH_LABEL: Record<FxBranch, string> = {
   "sweep-reclaim": "Quét thanh khoản (không dùng key)",
   "volume-reversal": "Key + cụm nến đảo chiều",
   "key-trap": "Trap qua key",
   "key-lower-high": "Đỉnh thấp dần sau key",
+  "vol-define-retest": "Vol bự định hình trend + retest bảo vệ",
 };
 
 function closeSide(dir: Dir): OrderSide {
@@ -312,7 +326,7 @@ export class FxDreamLive {
   private candles: Candle[] = [];
   private lock: Promise<void> = Promise.resolve();
   /** Nến/key/kế hoạch của từng đề nghị để vẽ lại ảnh khi bạn sửa giá. Mất khi khởi động lại. */
-  private readonly visuals = new Map<string, { bars: Candle[]; keys: number[]; plan: KeyVolumeEntryPlan }>();
+  private readonly visuals = new Map<string, { bars: Candle[]; keys: number[]; plan?: KeyVolumeEntryPlan; feelSig?: FeelSignal }>();
   /** Lý do khoá giao dịch (vị thế/lệnh lạ trên sàn). null = không khoá. */
   blocked: string | null = null;
   lastDataAt = 0;
@@ -330,6 +344,7 @@ export class FxDreamLive {
       fetchClosed: opts.fetchClosed ?? ((bars) => fetchClosedFapi(opts.symbol, bars)),
       stateName: opts.stateName ?? "fxdream",
       marketClosed: opts.marketClosed ?? (() => false),
+      enableVolDefine: opts.enableVolDefine ?? true,
     };
     this.idPrefix = opts.symbol.toLowerCase().replace(/usdt$/, "");
     this.stateFile = path.join(opts.dataDir, `${this.o.stateName}-state.json`);
@@ -539,11 +554,28 @@ export class FxDreamLive {
       if (best) await this.askTrail(best.price, best.swingPrice, best.swingTime, closeTime);
     }
 
-    type Signal = { plan: KeyVolumeEntryPlan; kind: Kind; entry: number; stop: number; target: number; expiresAt: number };
+    type Signal = {
+      plan?: KeyVolumeEntryPlan;
+      feelSig?: FeelSignal;
+      planId: string;
+      branch: FxBranch;
+      dir: Dir;
+      keyPrice: number | null;
+      score: number;
+      kind: Kind;
+      entry: number;
+      stop: number;
+      target: number;
+      expiresAt: number;
+    };
     const signals: Signal[] = [];
     for (const c of run.candidates) {
       if (c.index !== L || c.viaLimit) continue;
-      signals.push({ plan: c.plan, kind: "market", entry: c.entry, stop: c.stop, target: c.target, expiresAt: closeTime + MARKET_APPROVAL_MS });
+      signals.push({
+        plan: c.plan, planId: c.plan.id, branch: c.plan.branch, dir: c.plan.direction,
+        keyPrice: c.plan.key?.price ?? null, score: c.plan.score,
+        kind: "market", entry: c.entry, stop: c.stop, target: c.target, expiresAt: closeTime + MARKET_APPROVAL_MS,
+      });
     }
     for (const plan of run.plans) {
       const isLimit = plan.branch === "key-lower-high" || (plan.branch === "sweep-reclaim" && params.sweepEntry === "order-block");
@@ -552,42 +584,68 @@ export class FxDreamLive {
       const gate = resolveEntryLevels(plan, run.levels, plan.obEntryEdge, atr[L], closeTime, params);
       if (!gate.ok) continue;
       signals.push({
-        plan, kind: "limit", entry: plan.obEntryEdge, stop: gate.stop, target: gate.target,
+        plan, planId: plan.id, branch: plan.branch, dir: plan.direction,
+        keyPrice: plan.key?.price ?? null, score: plan.score,
+        kind: "limit", entry: plan.obEntryEdge, stop: gate.stop, target: gate.target,
         expiresAt: closeTime + Math.max(1, params.obLimitBars) * M15,
       });
     }
+    // Nhánh thứ 5 (`vol-define-retest`, mặc định BẬT): chỉ chạy trên cửa sổ đuôi ~600 nến (≈6 ngày) cho nhanh & zero-lookahead.
+    if (this.o.enableVolDefine && bars.length >= 120) {
+      const feelSlice = bars.slice(-600);
+      const feelTargetR = /^XAU/i.test(this.o.symbol) ? 6 : 3;
+      const feelSigs = detectFeelSignals(
+        feelSlice,
+        feelParamsFor(this.o.symbol, { enabledBranches: ["vol-define-retest"], volDefTargetR: feelTargetR }),
+      );
+      const latestOpen = bars[L].openTime;
+      for (const fsig of feelSigs) {
+        if (fsig.signalTime !== latestOpen) continue;
+        signals.push({
+          feelSig: fsig, planId: fsig.id, branch: "vol-define-retest", dir: fsig.dir,
+          keyPrice: fsig.anchorPrice, score: 0,
+          kind: "market", entry: fsig.refClose, stop: fsig.stop, target: fsig.target,
+          expiresAt: closeTime + MARKET_APPROVAL_MS,
+        });
+      }
+    }
     if (!signals.length) return;
-    // Nhiều tín hiệu một lúc: lấy điểm cao nhất, đúng cách engine chọn.
-    const best = signals.sort((a, b) => b.plan.score - a.plan.score)[0];
+    // Nhiều tín hiệu một lúc: lấy điểm cao nhất (4 nhánh cũ ưu tiên hơn nếu trùng đúng 1 nến).
+    const best = signals.sort((a, b) => b.score - a.score)[0];
     const risk = Math.abs(best.entry - best.stop);
     const partialAtR = params.partialAtR ?? 2;
-    const partialPrice = best.plan.direction === "long" ? best.entry + partialAtR * risk : best.entry - partialAtR * risk;
+    const partialPrice = best.dir === "long" ? best.entry + partialAtR * risk : best.entry - partialAtR * risk;
     const night = isNightVn(closeTime);
     // User 06/10/26: ban đêm chỉ TỰ VÀO khi TP ≥ 1R; dưới 1R (vd 0,21R lúc 01:15) thì hỏi như ban ngày.
     const thinTarget = Math.abs(best.target - best.entry) < risk;
     // Vàng vừa mở cửa lại (giờ đầu, vd 05:00 sáng thứ Hai VN) — volume bùng lên dễ sinh key giả: luôn hỏi.
     const justOpened = this.o.marketClosed(bars[L].openTime - REOPEN_ASK_MS);
+    const isVolDef = best.branch === "vol-define-retest";
+    const feelWindow = bars.slice(Math.max(0, L - 599), L + 1);
+    const feel = best.feelSig?.tags ?? evaluateFeelContextAt(feelWindow, feelWindow.length - 1, best.dir);
     const proposal: FxProposal = {
-      id: `${this.idPrefix}${closeTime.toString(36)}${best.plan.branch.length}`,
-      planId: best.plan.id,
+      id: `${this.idPrefix}${closeTime.toString(36)}${best.branch.length}`,
+      planId: best.planId,
       kind: best.kind,
-      dir: best.plan.direction,
-      branch: best.plan.branch,
-      keyPrice: best.plan.key?.price ?? null,
+      dir: best.dir,
+      branch: best.branch,
+      keyPrice: best.keyPrice,
       entry: best.entry,
       stop: best.stop,
       target: best.target,
       partial: Math.abs(best.target - best.entry) > partialAtR * risk ? partialPrice : null,
       createdAt: closeTime,
       expiresAt: best.expiresAt,
-      auto: night && !thinTarget && !justOpened,
+      // Nhánh mới `vol-define-retest` LUÔN hỏi ý bạn duyệt (không tự vào ban đêm).
+      auto: night && !thinTarget && !justOpened && !isVolDef,
       messageId: null,
       status: "pending",
+      feel,
     };
 
     const busy = this.state.position ? "đang có vị thế" : this.state.working ? "đang có lệnh chờ" : null;
     const keys = run.levels.filter((k) => isKeyVolumeLevelActive(k, closeTime)).map((k) => k.price);
-    this.visuals.set(proposal.id, { bars, keys, plan: best.plan });
+    this.visuals.set(proposal.id, { bars, keys, plan: best.plan, feelSig: best.feelSig });
     for (const id of [...this.visuals.keys()].slice(0, -20)) this.visuals.delete(id);
     const png = this.render(proposal);
 
@@ -618,15 +676,17 @@ export class FxDreamLive {
       this.save();
       return;
     }
-    const why = justOpened
-      ? "thị trường vừa mở cửa lại"
-      : `TP chỉ ${(Math.abs(best.target - best.entry) / risk).toFixed(2)}R (< 1R)`;
+    const why = isVolDef
+      ? "nhánh mới vol-define-retest (luôn hỏi bạn duyệt)"
+      : justOpened
+        ? "thị trường vừa mở cửa lại"
+        : `TP chỉ ${(Math.abs(best.target - best.entry) / risk).toFixed(2)}R (< 1R)`;
     await this.sendAsk(proposal, png, night ? `🌙 Giờ đêm nhưng ${why} — KHÔNG tự vào, hỏi ý bạn.\n` : "");
   }
 
   private render(p: FxProposal): Buffer | null {
     const v = this.visuals.get(p.id);
-    return v ? renderPng(buildProposalSvg(this.imageInput(p, v.bars, v.keys, v.plan))) : null;
+    return v ? renderPng(buildProposalSvg(this.imageInput(p, v.bars, v.keys, v.plan, v.feelSig))) : null;
   }
 
   /** Gửi ảnh hỏi ý kèm ba nút ✅ / ✏️ / ❌. */
@@ -649,22 +709,39 @@ export class FxDreamLive {
     this.save();
   }
 
-  private imageInput(p: FxProposal, bars: Candle[], keys: number[], plan: KeyVolumeEntryPlan) {
+  private imageInput(p: FxProposal, bars: Candle[], keys: number[], plan?: KeyVolumeEntryPlan, feelSig?: FeelSignal) {
     const view = bars.slice(-96);
     const marks: ProposalMark[] = [];
-    const tip = bars[plan.tipIndex];
-    if (plan.branch === "key-lower-high" && tip) {
-      if (plan.priorExtremeTime != null) {
-        marks.push({ time: plan.priorExtremeTime, price: plan.structuralStop, label: p.dir === "short" ? "Đỉnh trước" : "Đáy trước" });
+    let box: { low: number; high: number; startTime: number; endTime: number; label?: string } | null = null;
+    let signalTime = p.createdAt - M15;
+
+    if (plan) {
+      const tip = bars[plan.tipIndex];
+      if (plan.branch === "key-lower-high" && tip) {
+        if (plan.priorExtremeTime != null) {
+          marks.push({ time: plan.priorExtremeTime, price: plan.structuralStop, label: p.dir === "short" ? "Đỉnh trước" : "Đáy trước" });
+        }
+        marks.push({ time: tip.openTime, price: p.dir === "short" ? tip.high : tip.low, label: p.dir === "short" ? "Đỉnh thấp hơn" : "Đáy cao hơn" });
+      } else if (plan.branch === "sweep-reclaim" && plan.sweepBreakTime != null) {
+        marks.push({ time: plan.sweepBreakTime, price: plan.structuralStop, label: "Râu quét" });
+      } else if (plan.branch === "key-trap") {
+        marks.push({ time: bars[plan.tipIndex]?.openTime ?? plan.triggerTime, price: plan.structuralStop, label: "Cực trị trap" });
       }
-      marks.push({ time: tip.openTime, price: p.dir === "short" ? tip.high : tip.low, label: p.dir === "short" ? "Đỉnh thấp hơn" : "Đáy cao hơn" });
-    } else if (plan.branch === "sweep-reclaim" && plan.sweepBreakTime != null) {
-      marks.push({ time: plan.sweepBreakTime, price: plan.structuralStop, label: "Râu quét" });
-    } else if (plan.branch === "key-trap") {
-      marks.push({ time: bars[plan.tipIndex]?.openTime ?? plan.triggerTime, price: plan.structuralStop, label: "Cực trị trap" });
+      const showBox = p.kind === "limit" || plan.branch === "volume-reversal";
+      if (showBox) {
+        box = { low: plan.obLow, high: plan.obHigh, startTime: plan.triggerTime - (Math.max(1, plan.clusterBars) - 1) * M15, endTime: plan.triggerTime };
+      }
+      signalTime = plan.triggerTime;
+    } else if (feelSig) {
+      marks.push({ time: feelSig.signalTime, price: feelSig.refClose, label: "Retest bảo vệ" });
+      if (feelSig.zoneLow != null && feelSig.zoneHigh != null && feelSig.originTime != null) {
+        box = { low: feelSig.zoneLow, high: feelSig.zoneHigh, startTime: feelSig.originTime, endTime: feelSig.signalTime, label: "Vùng vol định hình" };
+      }
+      signalTime = feelSig.signalTime;
     }
+
     const visibleMarks = marks.filter((m) => m.time >= view[0].openTime);
-    const showBox = p.kind === "limit" || plan.branch === "volume-reversal";
+    const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
     return {
       candles: view,
       dir: p.dir,
@@ -674,15 +751,14 @@ export class FxDreamLive {
         : `LIMIT ${p.edited?.includes("entry") ? "ở giá bạn đặt" : "ở mép order block"}, sống tới ${vnTime(p.expiresAt)}`}`,
       keyPrice: p.keyPrice,
       otherKeys: keys,
-      box: showBox
-        ? { low: plan.obLow, high: plan.obHigh, startTime: plan.triggerTime - (Math.max(1, plan.clusterBars) - 1) * M15, endTime: plan.triggerTime }
-        : null,
+      box,
       entry: p.entry,
       stop: p.stop,
       target: p.target,
       partial: p.partial,
+      partialLabel: `Chốt ${partialPct}%`,
       marks: visibleMarks,
-      signalTime: plan.triggerTime,
+      signalTime,
       footer: this.footer(p),
     };
   }
@@ -700,13 +776,19 @@ export class FxDreamLive {
     const lev = pickLeverage(risk / p.entry, this.o.maxLeverage);
     const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
     const partialR = this.o.params.partialAtR ?? 2;
+    const targetLabel = p.edited?.includes("tp")
+      ? "bạn đặt"
+      : p.branch === "vol-define-retest"
+        ? "thuận lực vol định hình"
+        : "key đối diện";
     return [
-      `Rủi ro $${riskUsd}${p.auto ? " (nửa — tự vào ban đêm)" : ""} · khối lượng ~${qty} ${this.o.symbol.replace(/usdt$/i, "").toUpperCase()} · notional ~$${fmt(qty * p.entry)} · SL cách ${((risk / p.entry) * 100).toFixed(2)}%`,
-      `Đòn bẩy ${lev}x · ký quỹ ~$${fmt((qty * p.entry) / lev)} (tự tính lại khi sửa giá, rủi ro giữ $${riskUsd})`,
-      `Mục tiêu ${rr.toFixed(2)}R (${p.edited?.includes("tp") ? "bạn đặt" : "key đối diện"})${p.partial ? ` · chốt ${partialPct}% ở ${partialR}R rồi dời SL về giá vào` : ` · mục tiêu dưới ${partialR}R nên không chốt một phần`}`,
-      p.edited?.length
-        ? `Bạn đã sửa tay: ${p.edited.map((f) => f.toUpperCase()).join(", ")} (khác đề xuất của engine).`
-        : `Backtest ${this.o.symbol.toUpperCase()} chưa cho thấy lợi thế sau phí — bạn là bộ lọc cuối cùng.`,
+      `Rủi ro $${riskUsd}${p.auto ? " (nửa — tự vào đêm)" : ""} · SL ${((risk / p.entry) * 100).toFixed(2)}% · ${lev}x (~$${fmt((qty * p.entry) / lev)}) · KL ~${qty}`,
+      `TP ${rr.toFixed(2)}R (${targetLabel})${p.partial ? ` · chốt ${partialPct}% ở ${partialR}R rồi dời BE` : ` · TP < ${partialR}R, không chốt phần`}`,
+      p.feel
+        ? formatFeelLine(p.feel, this.o.symbol, false)
+        : p.edited?.length
+          ? `Bạn đã sửa tay: ${p.edited.map((f) => f.toUpperCase()).join(", ")} (khác đề xuất của engine).`
+          : `Backtest ${this.o.symbol.toUpperCase()} chưa cho thấy lợi thế sau phí — bạn là bộ lọc cuối cùng.`,
     ];
   }
 
@@ -715,9 +797,10 @@ export class FxDreamLive {
     const rr = Math.abs(p.target - p.entry) / risk;
     return [
       `${p.dir === "long" ? "🟢 LONG" : "🔴 SHORT"} ${this.o.symbol.toUpperCase()} — ${BRANCH_LABEL[p.branch]}`,
-      p.keyPrice != null ? `Key ${fmt(p.keyPrice)}` : "Không dùng key",
+      p.keyPrice != null ? `${p.branch === "vol-define-retest" ? "Vùng bảo vệ" : "Key"} ${fmt(p.keyPrice)}` : "Không dùng key",
       `${p.kind === "market" ? "Vào (giá đóng)" : "LIMIT"} ${fmt(p.entry)} · SL ${fmt(p.stop)} · TP ${fmt(p.target)} (${rr.toFixed(2)}R)`,
       `Rủi ro $${this.riskUsdFor(p)}${p.auto ? " (nửa, tự vào)" : ""} · nến ${vnTime(p.createdAt - M15)}`,
+      ...(p.feel ? [formatFeelLine(p.feel, this.o.symbol)] : []),
       ...(p.edited?.length ? [`✏️ Đã sửa tay: ${p.edited.map((f) => f.toUpperCase()).join(", ")}`] : []),
     ].join("\n");
   }
@@ -1167,7 +1250,7 @@ export class FxDreamLive {
       openedAt: this.o.now(), riskUsd, branch: p.branch,
     };
     this.save();
-    this.journal({ event: "opened", proposal: p.id, dir: p.dir, qty, entry, stop: p.stop, target: p.target, riskUsd });
+    this.journal({ event: "opened", proposal: p.id, branch: p.branch, dir: p.dir, qty, entry, stop: p.stop, target: p.target, riskUsd });
     return `✅ ĐÃ VÀO ${p.dir === "long" ? "LONG" : "SHORT"} ${qty} @ ${fmt(entry)} · SL ${fmt(p.stop)} · TP ${fmt(p.target)} · rủi ro thật $${riskUsd.toFixed(2)}${tpNote}${partialNote}`;
   }
 

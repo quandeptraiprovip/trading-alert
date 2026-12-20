@@ -21,11 +21,13 @@ export interface ProposalImageInput {
   subtitle: string;
   keyPrice: number | null;
   otherKeys: number[];
-  box: { low: number; high: number; startTime: number; endTime: number } | null;
+  box: { low: number; high: number; startTime: number; endTime: number; label?: string } | null;
   entry: number;
   stop: number;
   target: number;
   partial: number | null;
+  /** Nhãn tuỳ chọn cho mốc chốt một phần (vd "Chốt 50%"); mặc định "Chốt 50%". */
+  partialLabel?: string;
   marks: ProposalMark[];
   /** Mốc nến tín hiệu (giờ MỞ). Vẽ vạch dọc + vùng dự phóng bên phải. */
   signalTime: number;
@@ -33,11 +35,14 @@ export interface ProposalImageInput {
 }
 
 const W = 1200;
-const H = 720;
+const H = 810;
 const PAD_L = 16;
 /** Cột phải: nhãn trục giá + thẻ VÀO/SL/TP, không đè lên nến. */
 const PAD_R = 230;
 const TOP = 92;
+/** Chiều cao panel Volume nằm ngay dưới vùng nến (trước nhãn giờ & footer). */
+const VOL_H = 84;
+const VOL_GAP = 10;
 const BOTTOM = 112;
 const FUTURE_BARS = 22;
 const FONT = "DejaVu Sans, Arial, Helvetica, sans-serif";
@@ -94,7 +99,10 @@ export function buildProposalSvg(input: ProposalImageInput): string {
   const pad = (hi - lo) * 0.06 || hi * 0.001;
   lo -= pad;
   hi += pad;
-  const plotH = H - TOP - BOTTOM;
+  const priceBottom = H - BOTTOM - VOL_H - VOL_GAP;
+  const volTop = priceBottom + VOL_GAP;
+  const volBottom = H - BOTTOM;
+  const plotH = priceBottom - TOP;
   const yOf = (price: number) => TOP + ((hi - price) / (hi - lo)) * plotH;
   // Key phụ chỉ vẽ khi nằm trong khung giá, để không kéo giãn trục.
   const otherKeys = input.otherKeys.filter((p) => p > lo && p < hi && p !== input.keyPrice);
@@ -114,9 +122,9 @@ export function buildProposalSvg(input: ProposalImageInput): string {
   for (const c of bars) {
     if (Math.round(c.openTime / tf) % 16 !== 0) continue;
     const x = xOf(c.openTime);
-    out.push(`<line x1="${x}" x2="${x}" y1="${TOP}" y2="${H - BOTTOM}" stroke="${C.grid}" stroke-width="1"/>`);
+    out.push(`<line x1="${x}" x2="${x}" y1="${TOP}" y2="${volBottom}" stroke="${C.grid}" stroke-width="1"/>`);
     const label = hhmm(c.openTime) === "00:00" ? ddmm(c.openTime) : hhmm(c.openTime);
-    out.push(`<text x="${x}" y="${H - BOTTOM + 18}" fill="${C.axis}" font-size="12" text-anchor="middle">${label}</text>`);
+    out.push(`<text x="${x}" y="${volBottom + 18}" fill="${C.axis}" font-size="12" text-anchor="middle">${label}</text>`);
   }
 
   const sigX = xOf(input.signalTime);
@@ -131,7 +139,7 @@ export function buildProposalSvg(input: ProposalImageInput): string {
     const x1 = xOf(input.box.startTime) - slot / 2;
     const x2 = Math.max(xOf(input.box.endTime) + slot / 2, x1 + 4);
     out.push(`<rect x="${x1}" y="${yOf(input.box.high)}" width="${x2 - x1}" height="${Math.max(2, yOf(input.box.low) - yOf(input.box.high))}" fill="${C.box}" fill-opacity="0.22" stroke="${C.box}" stroke-width="1.5"/>`);
-    out.push(`<text x="${x1 - 6}" y="${(yOf(input.box.high) + yOf(input.box.low)) / 2 + 4}" fill="${C.box}" font-size="12" text-anchor="end">Order block</text>`);
+    out.push(`<text x="${x1 - 6}" y="${(yOf(input.box.high) + yOf(input.box.low)) / 2 + 4}" fill="${C.box}" font-size="12" text-anchor="end">${esc(input.box.label ?? "Order block")}</text>`);
   }
 
   for (const p of otherKeys) {
@@ -154,14 +162,38 @@ export function buildProposalSvg(input: ProposalImageInput): string {
     out.push(`<rect x="${x - bodyW / 2}" y="${top}" width="${bodyW}" height="${h}" fill="${color}"/>`);
   }
 
-  out.push(`<line x1="${sigX}" x2="${sigX}" y1="${TOP}" y2="${H - BOTTOM}" stroke="${C.axis}" stroke-width="1" stroke-dasharray="3 3"/>`);
+  // Panel Volume ngay dưới nến: tô vàng các cây đột biến (>= 2x trung vị) để liếc nhanh thấy dấu chân vol.
+  const vols = bars.map((c) => Math.max(0, c.volume || 0));
+  const sortedVols = [...vols].sort((a, b) => a - b);
+  const medVol = sortedVols.length ? sortedVols[sortedVols.length >> 1] : 0;
+  const maxVol = Math.max(...vols, 1e-9);
+  out.push(`<line x1="${PAD_L}" x2="${rightX}" y1="${volTop}" y2="${volTop}" stroke="${C.grid}" stroke-width="1"/>`);
+  out.push(`<text x="${PAD_L + 4}" y="${volTop + 13}" fill="${C.axis}" font-size="11">VOL (vàng = ≥2× trung vị)</text>`);
+  if (medVol > 0) {
+    const medY = volBottom - (medVol / maxVol) * (VOL_H - 16);
+    out.push(`<line x1="${PAD_L}" x2="${rightX}" y1="${medY}" y2="${medY}" stroke="${C.axis}" stroke-width="1" stroke-dasharray="3 3" opacity="0.55"/>`);
+  }
+  for (let i = 0; i < bars.length; i++) {
+    const c = bars[i];
+    const v = vols[i];
+    const vh = Math.max(1, (v / maxVol) * (VOL_H - 16));
+    const x = xOf(c.openTime);
+    const isSpike = medVol > 0 && v >= 2 * medVol;
+    const fill = isSpike ? C.key : c.close >= c.open ? C.up : C.down;
+    const opacity = isSpike ? "0.9" : "0.45";
+    out.push(`<rect x="${x - bodyW / 2}" y="${volBottom - vh}" width="${bodyW}" height="${vh}" fill="${fill}" fill-opacity="${opacity}"/>`);
+  }
+
+  out.push(`<line x1="${sigX}" x2="${sigX}" y1="${TOP}" y2="${volBottom}" stroke="${C.axis}" stroke-width="1" stroke-dasharray="3 3"/>`);
 
   // Mức giá + nhãn bên phải.
   const risk = Math.abs(input.entry - input.stop);
   const rOf = (p: number) => (risk > 0 ? Math.abs(p - input.entry) / risk : 0);
   const levels: { price: number; color: string; label: string; dash?: string }[] = [
     { price: input.target, color: C.target, label: `TP ${fmt(input.target)} · ${rOf(input.target).toFixed(2)}R` },
-    ...(input.partial != null ? [{ price: input.partial, color: C.target, label: `Chốt 33% ${fmt(input.partial)} · 1R`, dash: "4 4" }] : []),
+    ...(input.partial != null
+      ? [{ price: input.partial, color: C.target, label: `${input.partialLabel ?? "Chốt 50%"} ${fmt(input.partial)} · ${rOf(input.partial).toFixed(1).replace(/\.0$/, "")}R`, dash: "4 4" }]
+      : []),
     { price: input.entry, color: C.entry, label: `VÀO ${fmt(input.entry)}` },
     { price: input.stop, color: C.stop, label: `SL ${fmt(input.stop)}` },
   ];

@@ -37,6 +37,8 @@ const DATA_STALE_MS = 6 * 60_000;
 const telegram = loadTelegramConfig();
 const TRADING_ENABLED = (process.env.TRADING_ENABLED ?? "false").toLowerCase() === "true";
 const TESTNET = (process.env.BINANCE_TESTNET ?? "true").toLowerCase() !== "false";
+/** Nhánh thứ 5 `vol-define-retest`: mặc định BẬT, đặt FXDREAM_VOL_DEFINE=false để tắt. */
+const ENABLE_VOL_DEFINE = (process.env.FXDREAM_VOL_DEFINE ?? "true").toLowerCase() !== "false";
 const RISK_USD = (() => {
   const n = parseFloat(process.env.FXDREAM_RISK_USD ?? "5");
   return Number.isFinite(n) && n > 0 ? n : 5;
@@ -62,6 +64,7 @@ const fxs = SYMBOLS.map((symbol) => new FxDreamLive({
   // BTC giữ tên file state/journal cũ để bản deploy trước đọc tiếp được.
   stateName: symbol === "btcusdt" ? "fxdream" : `fxdream-${symbol}`,
   marketClosed: dropsWeekendBars(symbol) ? goldClosedNy : undefined,
+  enableVolDefine: ENABLE_VOL_DEFINE,
 }));
 const symbolsLabel = SYMBOLS.map((s) => s.toUpperCase()).join(" + ");
 
@@ -76,6 +79,7 @@ function engineLine(): string {
     p.enableVolumeReversalBranch ? "key+cụm" : null,
     p.enableKeyTrapBranch ? "trap" : null,
     p.enableLowerHighBranch ? "đỉnh thấp dần" : null,
+    ENABLE_VOL_DEFINE ? "vol-định-hình" : null,
   ].filter(Boolean).join("/");
   return `M15 · key ×${p.volumeSpikeMult}, sống ${p.keyMaxAgeDays} ngày, tối đa ${p.maxActiveKeys} · nhánh ${branches} · fp ${ENGINE_FP}`;
 }
