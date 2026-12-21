@@ -20,9 +20,9 @@ services:
     build: .
     image: swing-alert-bot
     container_name: swing-bot
-    # FX Dream trên Binance (fxdream-bot.ts).
-    # BTCUSDT + vàng XAUUSDT (FXDREAM_SYMBOLS để đổi).
-    command: node fxdream-bot.js
+    # Dual bot trên Binance (dual-bot.ts): Trend C7 (H1→M15) + FX Dream (M15 & Event Key).
+    # BTCUSDT + vàng XAUUSDT (DUAL_SYMBOLS hoặc FXDREAM_SYMBOLS để đổi).
+    command: node dual-bot.js
     env_file: .env.local
     environment:
       TZ: Asia/Ho_Chi_Minh

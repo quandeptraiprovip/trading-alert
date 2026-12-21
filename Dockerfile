@@ -15,7 +15,9 @@ RUN set -eu; \
     BUILD_ID="$(find . -type f -name '*.ts' -not -path './node_modules/*' | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-7)"; \
     BUILD_TIME="$(date -u +%Y-%m-%dT%H:%MZ)"; \
     echo "BUILD_ID=$BUILD_ID BUILD_TIME=$BUILD_TIME"; \
+    npx esbuild dual-bot.ts        --bundle --platform=node --target=node20 --format=cjs --external:@resvg/resvg-js --define:__BUILD_ID__="\"$BUILD_ID\"" --define:__BUILD_TIME__="\"$BUILD_TIME\"" --outfile=dist/dual-bot.js; \
     npx esbuild fxdream-bot.ts     --bundle --platform=node --target=node20 --format=cjs --external:@resvg/resvg-js --define:__BUILD_ID__="\"$BUILD_ID\"" --define:__BUILD_TIME__="\"$BUILD_TIME\"" --outfile=dist/fxdream-bot.js; \
+    npx esbuild h4-trend-bot.ts    --bundle --platform=node --target=node20 --format=cjs --external:@resvg/resvg-js --define:__BUILD_ID__="\"$BUILD_ID\"" --define:__BUILD_TIME__="\"$BUILD_TIME\"" --outfile=dist/h4-trend-bot.js; \
     npx esbuild chart-server.ts     --bundle --platform=node --target=node20 --format=cjs --define:__BUILD_ID__="\"$BUILD_ID\"" --define:__BUILD_TIME__="\"$BUILD_TIME\"" --outfile=dist/chart.js; \
     npx esbuild dashboard-server.ts --bundle --platform=node --target=node20 --format=cjs --define:__BUILD_ID__="\"$BUILD_ID\"" --define:__BUILD_TIME__="\"$BUILD_TIME\"" --outfile=dist/dashboard.js
 
@@ -35,5 +37,5 @@ COPY --from=builder /src/public/ ./public/
 # Chart server 3847 · dashboard giao dịch 3848 (bot không cần cổng nào).
 EXPOSE 3847 3848
 
-# Mặc định chạy FX Dream bot; chart override bằng `command: node chart.js`.
-CMD ["node", "fxdream-bot.js"]
+# Mặc định chạy Dual bot (Trend C7 + FX Dream); chart/dashboard override bằng command riêng.
+CMD ["node", "dual-bot.js"]
