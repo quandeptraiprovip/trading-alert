@@ -136,10 +136,11 @@ export function buildProposalSvg(input: ProposalImageInput): string {
   out.push(zone(input.entry, input.target, C.target));
 
   if (input.box) {
-    const x1 = xOf(input.box.startTime) - slot / 2;
+    const x1 = Math.max(PAD_L, xOf(input.box.startTime) - slot / 2);
     const x2 = Math.max(xOf(input.box.endTime) + slot / 2, x1 + 4);
     out.push(`<rect x="${x1}" y="${yOf(input.box.high)}" width="${x2 - x1}" height="${Math.max(2, yOf(input.box.low) - yOf(input.box.high))}" fill="${C.box}" fill-opacity="0.22" stroke="${C.box}" stroke-width="1.5"/>`);
-    out.push(`<text x="${x1 - 6}" y="${(yOf(input.box.high) + yOf(input.box.low)) / 2 + 4}" fill="${C.box}" font-size="12" text-anchor="end">${esc(input.box.label ?? "Order block")}</text>`);
+    const labelInside = x1 < PAD_L + 110;
+    out.push(`<text x="${labelInside ? x1 + 6 : x1 - 6}" y="${(yOf(input.box.high) + yOf(input.box.low)) / 2 + 4}" fill="${C.box}" font-size="12" text-anchor="${labelInside ? "start" : "end"}">${esc(input.box.label ?? "Order block")}</text>`);
   }
 
   for (const p of otherKeys) {

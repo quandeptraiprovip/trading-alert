@@ -1,87 +1,29 @@
-# Kết quả Xác thực Nhánh Cảm giác FX Dream (`fxdream-feel.ts`) — 20/12/2026
+# Kết quả Xác thực Nhánh Cảm giác FX Dream (`fxdream-feel.ts`) — 20–21/12/2026
 
-> **Mục tiêu:** Chuyển hóa trực tiếp các "cảm giác trading" mới nghiên cứu từ livestream/video FX Dream (không sửa code production hiện tại) thành **một nhánh độc lập** ([fxdream-feel.ts](file:///Users/quanton/Desktop/alert/fxdream-feel.ts)), kiểm định **zero-lookahead** ([test-fxdream-feel.ts](file:///Users/quanton/Desktop/alert/test-fxdream-feel.ts)) và xác thực trên dữ liệu lịch sử thật **Vàng XAUUSDT (12 tháng)**, **BTCUSDT (12 tháng & 6,3 năm)**, cùng kiểm định chéo **out-of-universe** trên **ETHUSDT & SOLUSDT (3 năm)** ([scripts/exp-fxdream-feel.ts](file:///Users/quanton/Desktop/alert/scripts/exp-fxdream-feel.ts), [scripts/exp-vol-define-deep.ts](file:///Users/quanton/Desktop/alert/scripts/exp-vol-define-deep.ts)).
+> **CẬP NHẬT 21/12/2026 — BÁC BỎ (FALSIFIED) & GỠ KHỎI BOT LIVE:**
+> Kiểm định hậu kiểm 4 bài test khắt khe (chế độ thoát lệnh live thật, bỏ điều kiện volume, đối chứng vào ngẫu nhiên trong 24h, lệch mốc nến 5m→15m) cùng việc phát hiện bug `t.direction` → `t.dir` trong [scripts/exp-fxdream-feel.ts](file:///Users/quanton/Desktop/alert/scripts/exp-fxdream-feel.ts) đã **bác bỏ hoàn toàn** giả thuyết `vol-define-retest` và các nhãn bối cảnh D1. Nhánh `vol-define-retest` và nhãn cảnh báo `⚠️` đã được **gỡ khỏi bot live** ([fxdream-live.ts](file:///Users/quanton/Desktop/alert/fxdream-live.ts), [fxdream-bot.ts](file:///Users/quanton/Desktop/alert/fxdream-bot.ts)); chỉ giữ lại phần hiển thị thuần trực quan trên ảnh ([fxdream-image.ts](file:///Users/quanton/Desktop/alert/fxdream-image.ts): panel cột Volume + sửa nhãn `Chốt 50% · 2R`).
 
 ---
 
-## 1. Kết luận nhanh (Đậu vs Loại — Trung thực số liệu)
+## 1. Kết quả kiểm định bác bỏ (4 + 1 bài test bắt buộc)
 
-| Thành phần nghiên cứu mới | Kết quả xác thực | Quyết định |
+| Bài test bác bỏ | Kết quả thực tế trên `vol-define-retest` | Kết luận |
 |---|---|---|
-| **Nhánh mới `vol-define-retest`** (*"Cây Vol bự định hình trend → chạy vòng vòng → retest có vol bảo vệ"* — từ live 16/12/2026 & 9 Setup Cốt Lõi) | **ĐẬU MẠNH (4/4 mã, 8/8 nửa IS & OOS dương ở TP 3R!).** Tổng 4 mã (1.896 lệnh): **Gross +143,1R** (`+0,076R/L`), **FX02 +100,4R**. Ở **TP 6R** (1.556 lệnh): **Gross +186,0R** (`+0,120R/L`), **4/4 mã dương sau phí Maker (+70,6R)**, **FX02 +150,9R**. Trùng lặp với bot cũ chỉ **5–10%**. | ✅ **Ứng viên số 1** để mở thành nhánh riêng cho bot duyệt Telegram. |
-| **Bộ nhãn cảm giác bối cảnh** (*Cái rìa vs Giữa sóng Daily*, *Thuận/Ngược chuỗi Daily*, *Sệ/Dồn*, *V-shape ngược*, *Phiên*) | **ĐẬU RÕ RỆT trên chính lệnh bot cũ (`key-volume.ts`) lẫn nhánh mới.** Trên bot cũ: tránh **Giữa sóng Daily** loại bỏ `-19,4R` trên Vàng (IS `-11,8` / OOS `-7,6`) và `-37,3R` trên BTC 6,3 năm (IS `-28,3` / OOS `-9,1`); tránh **Ngược chuỗi Daily** loại `-45,4R` trên BTC 6,3 năm (IS `-20,2` / OOS `-25,2`). Trên `vol-define` Vàng: **Thuận chuỗi Daily** đạt **+16,0R Gross (`+0,422R/L`) / +3,9R Net14 (dương cả sau phí taker 0,14%!)**, IS `+9,1` / OOS `+7,0`. | ✅ **Đưa lên thẻ duyệt Telegram** (nhãn mềm, không chặn cứng) để người duyệt lọc ngay trong 5 giây. |
-| **Quản trị `be-2r-swing` vs `fx-hold-sl` vs `fx-anti-nhay`** | **Khác biệt rõ giữa Vàng và BTC:** Trên `vol-define` Vàng, `be-2r-swing` ở TP 6R tốt nhất (`+22,9R` Gross, IS `+17,6` / OOS `+5,3`, DD giảm `30,4R → 25,1R`), còn `fx-anti-nhay` **làm hỏng Vàng** (`-2,7R` vì Vàng hay rướn nhây trước khi chạy!). Trên BTC 6,3 năm: `fixed` (không trail sớm ở M15) giữ đuôi trend tốt nhất (`+85,9R` ở 3R / `+62,9R` ở 6R); nếu buộc trail thì `fx-hold-sl` (chốt 1/2 giữ SL gốc + Inside Bar Trail) vượt `be-2r-swing` (`+35,4R` vs `+22,3R`). | ✅ **Tách cách quản trị theo tài sản** (không dùng chung 1 kiểu cắt sớm cho Vàng). |
-| **Nhánh `second-leg-edge`** (*Bắt đảo chiều ngược sau cú sốc lớn*) | **LOẠI.** Trên BTC 6,3 năm: `477` lệnh, **Gross −126,8R (`−0,266R/L`, 95% CI `−193,6..−57,0`)**, âm nặng cả IS (`−51,8R`) lẫn OOS (`−75,0R`). Xác nhận kết quả `btc-price-action`: cú sốc lớn trên BTC thường chạy tiếp, không chặn tàu. | ❌ **Không đưa vào bot.** |
-| **Nhánh `wick-unfilled-rush` & `daily-rim-reclaim`** | **Chưa đủ edge độc lập.** `wick-unfilled-rush` dương cả IS/OOS trên Vàng (`+3,5R`, `Net14 +0,6R`) nhưng mới `8` lệnh (quá ít để kết luận) và âm ở IS BTC (`−17,7R`). `daily-rim-reclaim` gần hòa vốn gross (`+0,7R` Vàng, `−10,0R` BTC 6,3 năm) nên không trả nổi phí taker. | ⏸ **Chỉ giữ làm nhãn quan sát**, không bật thành nhánh bắn lệnh độc lập. |
-| **Vào `LIMIT mù` ở mép vùng cây vol định hình** | **LOẠI.** Trên BTC 6,3 năm tụt từ **+85,9R** (chờ nến xác nhận bảo vệ) xuống **−36,0R** (limit mù); trên Vàng OOS rơi xuống **−27,0R**. Xác thực trực tiếp kinh nghiệm FX Dream: *"không đánh limit mù, phải chờ nến phản ứng bảo vệ"*. | ❌ **Giữ cơ chế chờ nến đóng xác nhận.** |
+| **1. Chạy đúng chế độ thoát lệnh LIVE (`be-2r-swing`)** | **BTC 6,3 năm (TP 3R):** `934L` · Gross `+19,0R` (`+0,020R ±0,094`) · Net `-155,6R` · 3/7 năm âm (`2021: -37,7R`, `2022: -12,6R`, `2025: -9,4R`). **Vàng 12m (TP 6R):** `120L` · Gross `+22,9R` (`+0,191R ±0,284`) · Net `-14,1R`. Báo cáo ngày 20/12 đã trích `+85,9R` của chế độ `fixed` (không khớp live). Ngay cả ở `fixed`, 95% CI của cả BTC (`+0,098 ±0,118`) lẫn Vàng (`+0,258 ±0,580`) đều chứa 0. | ❌ **RỚT** |
+| **2. Bỏ điều kiện Volume (`volDefVolMult = 0`, `volDefRetestVolMult = 0`)** | Phép placebo ngày 20/12 bị lỗi thiết kế (ép `vr ∈ [0,7..1,3]` trên nến phá vỡ thân lớn nên chỉ còn 9–37 lệnh). Khi bỏ hẳn điều kiện volume: **BTC (`be-2r-swing`):** có vol `+0,020R (±0,094)` vs bỏ hết vol `-0,026R (±0,067)` (trong vùng nhiễu). **Vàng (`be-2r-swing`):** có vol `+0,191R (±0,284)` vs bỏ vol phá vỡ `+0,214R (±0,250)` / bỏ hết vol `+0,183R (±0,205)`. | ❌ **RỚT** |
+| **3. Đối chứng vào ngẫu nhiên trong 24h & 9 mã** | Trên 9 mã 15m trong cache (`2.845L`, `be-2r-swing`), gross chỉ `+0,072R (±0,055)`. So cặp với vào ngẫu nhiên cùng hướng/SL/TP trong 24h sau tín hiệu: BTC chỉ hơn `+0,018R (±0,078)` ở `be-2r-swing` (`+0,044R ±0,105` ở `fixed`), gộp 9 mã chỉ `~+0,035R` — chưa có ý nghĩa thống kê và nhỏ hơn nhiều so với phí (`~0,19R/lệnh`). | ❌ **RỚT** |
+| **4. Lệch mốc nến 5m → 15m (`+0m / +5m / +10m`)** | **BTC (09/2024–11/2026):** `be-2r-swing` `+3,3R / -14,3R / -45,7R`; `fixed` `+18,0R / +13,0R / -58,0R`. **Vàng (05–10/2026):** `be-2r-swing` `+7,9R / +28,4R / -16,5R`; `fixed` `+6,0R / +29,0R / -20,0R`. Đổi dấu mạnh chứng tỏ luật nhạy với ranh giới đóng nến 15m rời rạc, không bắt được cấu trúc bền. | ❌ **RỚT** |
+| **5. Sửa bug `t.direction` → `t.dir` trên nhãn bối cảnh D1 (`key-volume.ts`)** | `KeyVolumeTrade` dùng field `dir`, nên báo cáo cũ truyền `undefined` cho mọi lệnh bot cũ. Sau khi sửa đúng `t.dir`: **Vàng (81L):** `rim - mid = +0,618 ±0,836 (z=1,45)`, `thuận D1 - ngược D1 = -0,095 ±0,985 (z=-0,19)`. **BTC 6,3 năm (1.029L):** `rim = -12,4R (-0,032 ±0,138)`, `rim - mid = +0,083 ±0,184 (z=0,89)`, `thuận D1 - ngược D1 = -0,031 ±0,224 (z=-0,27)`. | ❌ **CHƯA ĐẠT Ý NGHĨA THỐNG KÊ** |
 
 ---
 
-## 2. Bảng số liệu chi tiết — Nhánh thắng `vol-define-retest` vs Baseline bot cũ
+## 2. Bộ chuẩn 6 cửa bắt buộc cho mọi nghiên cứu tiếp theo
 
-### A. So trực tiếp với Baseline `key-volume.ts` (4 nhánh cũ)
+Bất kỳ nhánh vào lệnh, bộ lọc, hoặc luật quản trị lệnh mới nào muốn đề xuất vào bot live **phải vượt qua đồng thời 6 cửa sau** trước khi đụng vào `fxdream-live.ts`:
 
-| Tập dữ liệu | Hệ thống | Lệnh | WR | Gross R | Exp/L | IS Gross | OOS Gross | Net14 (Taker) | Maker04 | FX02 (Vàng/FX) |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **XAUUSDT (12m)** | Bot cũ (`key-volume.ts`) | 81 | 28% | −8,2R | −0,102 | −19,1R | +10,8R | −62,2R | — | — |
-| **XAUUSDT (12m)** | **MỚI `vol-define` (3R)** | 109 | 28% | **+14,7R** | +0,135 | **+13,7R** | **+1,0R** | −19,4R | **+1,9R** | **+10,5R** |
-| **XAUUSDT (12m)** | **MỚI `vol-define` (6R, fixed)** | 83 | 18% | **+21,4R** | **+0,258** | **+10,4R** | **+11,0R** | −7,9R | **+8,2R** | **+18,2R** |
-| **XAUUSDT (12m)** | **MỚI `vol-define` (6R, be-2r)** | 120 | 39% | **+22,9R** | +0,191 | **+17,6R** | **+5,3R** | −14,1R | **+9,9R** | **+18,1R** |
-| **XAUUSDT (12m)** | **MỚI `vol-define` (5R) + Thuận Daily** | 38 | 24% | **+16,0R** | **+0,422** | **+9,1R** | **+7,0R** | **+3,9R** | **+10,6R** | **+14,7R** |
-| **BTCUSDT (12m)** | Bot cũ (`key-volume.ts`) | 195 | 44% | +15,8R | +0,081 | +13,9R | +1,9R | −41,2R | — | — |
-| **BTCUSDT (12m)** | **MỚI `vol-define` (3R, be-2r)** | 162 | 41% | **+42,7R** | **+0,263** | — | — | **+8,2R** | — | **+38,1R** |
-| **BTCUSDT (6,3 năm)** | Bot cũ (`key-volume.ts`) | 1.029 | 40% | −34,8R | −0,034 | −28,6R | −6,2R | −314,9R | — | — |
-| **BTCUSDT (6,3 năm)** | **MỚI `vol-define` (3R, fixed)** | 874 | 27% | **+85,9R** | +0,098 | **+24,9R** | **+61,0R** | −80,3R | **+27,3R** | **+64,4R** |
-| **BTCUSDT (6,3 năm)** | **MỚI `vol-define` (6R, fixed)** | 700 | 16% | **+62,9R** | +0,090 | **+47,9R** | **+15,0R** | −79,1R | **+6,4R** | **+45,8R** |
-
-### B. Kiểm định chéo Out-of-Universe (2 mã chưa từng đụng tới khi thiết kế)
-
-| Mã (3 năm M15) | Biến thể `vol-define-retest` | Lệnh | WR | Gross R | IS / OOS | Net14 | Maker04 | FX02 |
-|---|---|---:|---:|---:|---|---:|---:|---:|
-| **ETHUSDT** | Market TP 3R | 476 | 26% | **+20,0R** | **+19,1 / +1,0** | −54,9R | −5,8R | **+10,2R** |
-| **ETHUSDT** | Market TP 6R | 419 | 16% | **+36,0R** | **+26,0 / +10,0** | −33,7R | **+9,8R** | **+27,3R** |
-| **SOLUSDT** | Market TP 3R | 437 | 26% | **+22,5R** | **+13,9 / +8,7** | −33,4R | **+3,0R** | **+15,3R** |
-| **SOLUSDT** | Market TP 6R | 354 | 17% | **+65,7R** | +88,7 / −23,1 | **+15,8R** | **+46,2R** | **+59,6R** |
-
-### C. Placebo test (Phá vỡ Volume thường `0,7–1,3×` vs Volume đột biến `≥ 2,4×`)
-
-- **XAUUSDT:** Placebo `9L` Gross **−5,0R (`−0,556/L`)** vs Vol đột biến **+14,7R (`+0,135/L`)**.
-- **ETHUSDT:** Placebo `11L` Gross **−3,0R (`−0,273/L`)** vs Vol đột biến **+20,0R (`+0,042/L`)**.
-- **BTCUSDT:** Placebo `37L` Gross `+3,0R (+0,081/L)` vs Vol đột biến `874L` **+85,9R (`+0,098/L`)** — volume đột biến mở rộng mẫu gấp **23 lần** với expectancy cao hơn.
-
-> **Ràng buộc chi phí thật cần nhớ:** Dù `vol-define-retest` cho **Gross dương 4/4 mã và 8/8 nửa IS/OOS**, với SL trung vị `0,53%` (Vàng) đến `0,99%` (BTC), phí **taker 2 chiều + slippage 0,14% + funding** vẫn ăn `~0,19R–0,28R/lệnh`, nên chạy **auto taker 100% không lọc** vẫn có `Net14` âm nhẹ trên BTC 6,3 năm (`−0,09R/L`). Để có **Net dương bền**, cần kết hợp **1 trong 2 (hoặc cả 2)**:
-> 1. **Bạn duyệt qua nhãn cảm giác** (đặc biệt trên Vàng lọc *Thuận chuỗi Daily* đã đẩy `Net14` lên **+3,9R** dù chịu đủ phí taker 0,14%!).
-> 2. **Giảm ma sát khớp lệnh** (chốt TP bằng lệnh LIMIT maker thay vì market, hoặc chạy Vàng ở venue phí thấp).
-
----
-
-## 3. Kiểm chứng bộ nhãn "Cảm giác" trên chính lệnh của Bot cũ (`key-volume.ts`)
-
-| Lát cắt cảm giác | XAUUSDT (81 lệnh cũ) | BTCUSDT 6,3 năm (1.029 lệnh cũ) |
-|---|---|---|
-| **Tất cả lệnh bot cũ** | Gross −8,2R · Net14 −62,2R | Gross −34,8R · Net14 −314,9R |
-| **Vị trí: Cái rìa Daily** | `20L` · WR 40% · **Gross +6,2R (+0,309/L)** | `335L` · WR 41% · **Gross +14,4R (+0,043/L)** |
-| **Vị trí: Giữa sóng Daily** | `46L` · WR 20% · **Gross −19,4R (−0,422/L)** *(IS −11,8 / OOS −7,6)* | `442L` · WR 38% · **Gross −37,3R (−0,084/L)** *(IS −28,3 / OOS −9,1)* |
-| **Daily: Ngược chuỗi** | `45L` · Gross +8,0R *(đảo chiều)* | `585L` · WR 37% · **Gross −45,4R (−0,078/L)** *(IS −20,2 / OOS −25,2)* |
-| **Cấu trúc: SỆ / DỒN** | `1L` · WR 0% · −1,0R | `10L` · **−0,196R/L** |
-| **Cấu trúc: V-shape ngược** | `5L` · **WR 0% · −5,0R** | `45L` · WR 36% · −3,8R |
-| **Ngoài giờ (21–24 UTC)** | `6L` · **WR 0% · −6,0R** | `117L` · −6,5R |
-
----
-
-## 4. Tái lập & Bước kế tiếp vào Bot Duyệt Telegram
-
-```bash
-# 1. Chạy unit test (gồm test bất biến tiền tố zero-lookahead trên nến BTC thật)
-npx tsx test-fxdream-feel.ts
-
-# 2. Chạy toàn bộ thực nghiệm 4 nhánh mới + nhãn cảm giác trên bot cũ
-npx tsx scripts/exp-fxdream-feel.ts
-
-# 3. Chạy kiểm định sâu `vol-define-retest` (Placebo, TP 3–6R, LIMIT, ETH/SOL)
-npx tsx scripts/exp-vol-define-deep.ts
-```
-
-**Đề xuất tích hợp an toàn (không ảnh hưởng bot đang chạy):**
-1. Nối duy nhất nhánh đã đậu **`vol-define-retest`** vào [fxdream-live.ts](file:///Users/quanton/Desktop/alert/fxdream-live.ts) dưới dạng **nhánh thứ 5 độc lập** (bật bằng cờ env `FXDREAM_VOL_DEFINE=true`, mặc định tắt hoặc chỉ bắn alert hỏi duyệt không tự vào đêm).
-2. Gắn **cột Volume** lên ảnh PNG ([fxdream-image.ts](file:///Users/quanton/Desktop/alert/fxdream-image.ts)) và in **nhãn cảm giác đã kiểm chứng** (`Cái rìa / Giữa sóng Daily`, `Thuận / Ngược chuỗi Daily`, `V-shape / Sệ`, `Phiên`) lên caption cho **cả 4 nhánh cũ lẫn nhánh mới `vol-define-retest`**.
+1. **Đúng cơ chế live & chi phí thật:** mô phỏng đúng kiểu thoát lệnh đang/sẽ chạy live (hoặc đo riêng tác động của đổi exit), tính đủ phí taker/maker + slippage + funding.
+2. **Ý nghĩa thống kê & độ bền theo năm:** 95% CI không chứa 0 trên mẫu lớn (đa mã hoặc đa năm), không phụ thuộc vào 1 năm ăn may.
+3. **Ablation sạch:** bỏ từng điều kiện thành phần (vd volume, bộ lọc) phải làm giảm hiệu quả có ý nghĩa thống kê — không dùng phép placebo bóp mẫu nhân tạo.
+4. **Đối chứng ngẫu nhiên cùng hướng (24h random-entry control):** thời điểm vào lệnh phải vượt rõ việc vào ngẫu nhiên cùng hướng/SL/TP trong 24h (tránh nhầm lẫn drift/beta thành timing edge).
+5. **Bất biến pha nến (5m → 15m offset `+0m / +5m / +10m`):** không được đổi dấu khi dịch ranh giới đóng nến 5–10 phút — loại bỏ các luật phụ thuộc hình dạng 1 cây nến 15m rời rạc.
+6. **Zero-lookahead & Type-check:** mọi script thực nghiệm phải vượt kiểm tra kiểu TypeScript (không để lỗi field như `t.direction` lọt qua `tsx`) và bất biến tiền tố.

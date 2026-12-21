@@ -9,6 +9,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { FxDreamLive, FxDreamLiveOptions, isNightVn, parseEditText, parsePrice, pickLeverage } from "./fxdream-live";
+import { positiveStopPrice } from "./fxdream-context";
+import { buildMegaEventCalendar, detectEventKeyAtLatest, etDateToUtcMs, nextMegaEvents } from "./fxdream-event-key";
 import { FakeVenue } from "./fxdream-fake-venue";
 import { KEY_VOLUME_CONFIG } from "./key-volume";
 import { buildProposalSvg, renderPng } from "./fxdream-image";
@@ -109,6 +111,8 @@ const TAIL: Bar[] = [
   BELOW,
 ];
 
+const POS_SL = Math.round(positiveStopPrice(99.3, "short") * 100) / 100; // 99.12 (cộng bù phí 0.18%)
+
 async function testApproveFillPartialBreakeven(): Promise<void> {
   const candles = fixture(DAY, TAIL);
   assert.equal(isNightVn(candles[CONFIRM].openTime + M15), false);
@@ -121,6 +125,8 @@ async function testApproveFillPartialBreakeven(): Promise<void> {
   assert.equal(p.entry, 99.3, "LIMIT ở mép dưới thân nến xanh");
   assert.equal(p.auto, false, "ban ngày phải hỏi");
   assert.equal(p.status, "approved");
+  assert.ok(p.copilot, "đề nghị phải đính kèm thẻ bối cảnh Copilot (Daily/MB/Key/Biên độ/SL 2×)");
+  assert.ok(p.copilot!.wideStop > p.stop, "SL 2× né râu của SHORT phải cao hơn SL gốc");
   const opened = journal.find((e) => e.event === "opened");
   assert.ok(opened, "LIMIT phải khớp và mở vị thế");
   assert.equal(opened.entry, 99.3);
@@ -128,8 +134,8 @@ async function testApproveFillPartialBreakeven(): Promise<void> {
   assert.ok(opened.riskUsd > 4.5 && opened.riskUsd < 5.1, `lệnh bạn duyệt: rủi ro đủ $5, được ${opened.riskUsd}`);
   const closed = journal.find((e) => e.event === "closed");
   assert.ok(closed, "vị thế phải đóng");
-  assert.equal(closed.reason, "SL về giá vào sau khi chốt 50%");
-  assert.ok(closed.grossR > 0.95 && closed.grossR < 1.05, `chốt 50% ở 2R rồi hoà phần còn lại ≈ +1,0R, được ${closed.grossR}`);
+  assert.equal(closed.reason, "SL dương sau khi chốt 50%");
+  assert.ok(closed.grossR > 1.05 && closed.grossR < 1.15, `chốt 50% ở 2R + 50% thoát ở SL dương ${POS_SL} ≈ +1,08R, được ${closed.grossR}`);
   assert.equal(venue.pos, 0);
   assert.equal(fx.snapshot().position, null);
 }
@@ -178,7 +184,7 @@ async function testTrailAutoMovesAfter15Min(): Promise<void> {
     if (isTrail(id)) slWhileAsking.push(f.snapshot().position!.slNow);
     else await f.decide(id, true);
   });
-  assert.deepEqual(slWhileAsking, [99.3], "hỏi đúng một lần, SL chưa dời trong lúc chờ");
+  assert.deepEqual(slWhileAsking, [POS_SL], "hỏi đúng một lần, SL chưa dời trong lúc chờ (đang ở SL dương)");
   const closed = journal.find((e) => e.event === "closed");
   assert.ok(closed, "vị thế phải đóng ở SL đã tự dời");
   assert.equal(closed.reason, "Trailing SL sau khi chốt 50%");
@@ -193,12 +199,12 @@ async function testTrailRejectKeepsStop(): Promise<void> {
     if (!isTrail(id)) return f.decide(id, true);
     asks++;
     await f.decide(id, false);
-    assert.equal(f.snapshot().position!.slNow, 99.3);
+    assert.equal(f.snapshot().position!.slNow, POS_SL);
     assert.equal(f.snapshot().position!.trailAsk, null);
   });
   assert.equal(asks, 1, "swing đã bị từ chối không được hỏi lại");
   const closed = journal.find((e) => e.event === "closed");
-  assert.equal(closed.reason, "SL về giá vào sau khi chốt 50%", "giữ SL ở giá vào");
+  assert.equal(closed.reason, "SL dương sau khi chốt 50%", "giữ SL ở SL dương");
 }
 
 /** ✏️ Sửa: gõ SL khác thì dời đúng giá đó; SL sai phía giá bị từ chối. */
@@ -208,7 +214,7 @@ async function testTrailEdit(): Promise<void> {
     await f.startEdit(id);
     assert.equal(f.snapshot().editingId, id);
     assert.equal(await f.handleText("sl 96"), true);
-    assert.equal(f.snapshot().position!.slNow, 99.3, "SL của SHORT dưới giá hiện tại bị từ chối");
+    assert.equal(f.snapshot().position!.slNow, POS_SL, "SL của SHORT dưới giá hiện tại bị từ chối");
     assert.equal(f.snapshot().editingId, id, "vẫn đang sửa");
     assert.equal(await f.handleText("sl 98,3"), true);
     assert.equal(f.snapshot().position!.slNow, 98.3);
@@ -546,6 +552,496 @@ async function testReopenHourAsksAndClosedBarsDropped(): Promise<void> {
   assert.ok(opened && opened.riskUsd > 4.5, "bạn duyệt thì rủi ro đủ $5");
 }
 
+/** /bias khoá chiều (kể cả ban đêm); thuận /bias thì ban đêm VẪN tự vào như yêu cầu user. */
+async function testBiasFiltersAndKeepsNightAuto(): Promise<void> {
+  // 1) Đặt /bias long → tín hiệu SHORT ban đêm phải bị bỏ qua, không tự vào.
+  const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-bias1-"));
+  const venue1 = new FakeVenue();
+  const candles = fixture(NIGHT, TAIL);
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue1.cur = candles[idx];
+  const fx1 = new FxDreamLive({
+    symbol: "btcusdt", venue: venue1, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir1, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx1.start();
+  await fx1.setBias("long");
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue1.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx1.tick();
+  }
+  assert.equal(fx1.snapshot().proposals[0]?.status, "skipped", "SHORT phải bị bỏ qua khi /bias long");
+  assert.equal(venue1.fills.length, 0, "không được tự vào lệnh ngược /bias dù là ban đêm");
+
+  // 2) Đặt /bias short → tín hiệu SHORT ban đêm VẪN TỰ VÀO với nửa rủi ro ($2.5).
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-bias2-"));
+  const venue2 = new FakeVenue();
+  idx = CONFIRM - 1;
+  clock = candles[idx].openTime + M15 + 5000;
+  venue2.cur = candles[idx];
+  const fx2 = new FxDreamLive({
+    symbol: "btcusdt", venue: venue2, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir2, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx2.start();
+  await fx2.setBias("short");
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue2.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx2.tick();
+  }
+  assert.equal(fx2.snapshot().proposals[0]?.auto, true, "ban đêm thuận /bias vẫn tự vào");
+  assert.equal(fx2.snapshot().proposals[0]?.status, "approved");
+  assert.ok(venue2.fills.length > 0, "ban đêm thuận /bias phải khớp lệnh thật");
+}
+
+/** RBkUWzoStvg: nến M15 đóng vượt ngược qua Key khi chưa dính Hard SL → bắn nút ✂️ Cắt sớm → cắt lỗ nhỏ hơn -1R. */
+async function testEarlyCutOnCloseBeyondKey(): Promise<void> {
+  const tail: Bar[] = [
+    { open: 99.15, high: 99.35, low: 99.1, close: 99.2 },   // khớp SHORT 99.3 (Key = 100.0, SL ~100.36)
+    { open: 99.2, high: 100.18, low: 99.15, close: 100.12 }, // đóng 100.12 > Key 100.0 (chưa chạm SL ~100.36)
+    BELOW,
+  ];
+  const candles = fixture(DAY, tail);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-cut-"));
+  const venue = new FakeVenue();
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "test", venue, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx.start();
+  let sawEarlyCut = false;
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx.tick();
+    for (const p of fx.snapshot().proposals.filter((x) => x.status === "pending")) await fx.decide(p.id, true);
+    const mgmt = fx.snapshot().position?.mgmtAsk;
+    if (mgmt && mgmt.kind === "early-cut") {
+      sawEarlyCut = true;
+      await fx.decideMgmt(mgmt.id, "c");
+    }
+  }
+  assert.equal(sawEarlyCut, true, "đóng nến ngược qua Key phải bắn cảnh báo cắt sớm");
+  assert.equal(venue.pos, 0, "bấm ✂️ Cắt sớm phải đóng sạch vị thế");
+  assert.equal(fx.snapshot().position, null);
+  const journal = fs.readFileSync(path.join(dir, "fxdream-trades.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const closed = journal.find((e) => e.event === "closed");
+  assert.equal(closed?.reason, "bạn cắt sớm chủ động");
+  assert.ok(closed.grossR < 0 && closed.grossR > -0.95, `cắt sớm lỗ nhỏ hơn -1R, được ${closed.grossR}`);
+}
+
+/** #37: giá nhây 6 nến chưa đạt +0.5R rồi đóng âm → bắn cảnh báo nhây; bấm ✅ Giữ SL gốc thì huỷ cảnh báo và giữ lệnh. */
+async function testAntiNhayAndKeep(): Promise<void> {
+  const flat: Bar = { open: 99.3, high: 99.6, low: 99.0, close: 99.45 };
+  const tail: Bar[] = [
+    { open: 99.15, high: 99.35, low: 99.1, close: 99.2 }, // khớp SHORT 99.3
+    flat, flat, flat, flat, flat, flat, // 6 nến nhây (maxFavorable ~0.28R < 0.5R, đóng 99.45 âm)
+  ];
+  const candles = fixture(DAY, tail);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-nhay-"));
+  const venue = new FakeVenue();
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "test", venue, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx.start();
+  let sawNhay = false;
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx.tick();
+    for (const p of fx.snapshot().proposals.filter((x) => x.status === "pending")) await fx.decide(p.id, true);
+    const mgmt = fx.snapshot().position?.mgmtAsk;
+    if (mgmt && mgmt.kind === "nhay") {
+      sawNhay = true;
+      await fx.decideMgmt(mgmt.id, "k");
+    }
+  }
+  assert.equal(sawNhay, true, "sau 6 nến nhây phải bắn cảnh báo #37");
+  assert.ok(fx.snapshot().position != null, "bấm Giữ SL gốc phải giữ nguyên vị thế");
+  assert.equal(fx.snapshot().position!.mgmtAsk, null);
+}
+
+/** RBkUWzoStvg: 22:30 VN lệnh đang lãi chưa khoá SL dương → nhắc + bấm 🔒 SL dương dời SL về POS_SL. */
+async function testSleep2230LockSlDuong(): Promise<void> {
+  // DAY: nến 705 mở 16:15 → đóng 16:30 VN -> dịch +5h30 (5.5h) để nến 705 đóng 22:00 VN, 706 đóng 22:15 VN, 707 đóng 22:30 VN!
+  const PRE_SLEEP_SHIFT = 5.5 * 3600_000;
+  const tail: Bar[] = [
+    { open: 99.15, high: 99.35, low: 99.1, close: 99.2 }, // nến 706 (đóng 22:15 VN): khớp SHORT 99.3
+    { open: 99.2, high: 99.2, low: 98.4, close: 98.5 },   // nến 707 (đóng 22:30 VN): lãi tốt, có thể khoá SL dương 99.12
+  ];
+  const candles = fixture(PRE_SLEEP_SHIFT, tail);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-sleep-"));
+  const venue = new FakeVenue();
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "test", venue, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx.start();
+  let sawSleep = false;
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx.tick();
+    for (const p of fx.snapshot().proposals.filter((x) => x.status === "pending")) await fx.decide(p.id, true);
+    const mgmt = fx.snapshot().position?.mgmtAsk;
+    if (mgmt && mgmt.kind === "sleep") {
+      sawSleep = true;
+      assert.ok(mgmt.posSl != null, "đang lãi phải gợi ý mức SL dương");
+      await fx.decideMgmt(mgmt.id, "b");
+    }
+  }
+  assert.equal(sawSleep, true, "đúng 22:30 VN phải bắn nhắc trước khi ngủ");
+  assert.equal(Math.round(fx.snapshot().position!.slNow * 100) / 100, POS_SL, "bấm 🔒 phải dời SL về SL dương");
+}
+
+/** /night strict: ban đêm ngược chuỗi Daily sẽ hỏi thay vì tự vào; /night all thì tự vào lại như cũ. */
+async function testNightStrictFilter(): Promise<void> {
+  const candles = fixture(NIGHT, TAIL);
+  // 1) nightStrictDefault = true: fixture có Daily xanh (ngược SHORT) -> KHÔNG tự vào, hỏi ý.
+  const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-ns1-"));
+  const venue1 = new FakeVenue();
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue1.cur = candles[idx];
+  const fx1 = new FxDreamLive({
+    symbol: "btcusdt", venue: venue1, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir1, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    nightStrictDefault: true,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx1.start();
+  idx = CONFIRM;
+  venue1.step(candles[idx]);
+  clock = candles[idx].openTime + M15 + 5000;
+  await fx1.tick();
+  assert.equal(fx1.snapshot().proposals[0]?.auto, false, "/night strict phải chuyển kèo ngược Daily sang hỏi ý");
+  assert.equal(fx1.snapshot().proposals[0]?.status, "pending");
+  assert.equal(venue1.fills.length, 0);
+
+  // 2) Tắt strict (/night all) -> vẫn tự vào ban đêm như cũ.
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-ns2-"));
+  const venue2 = new FakeVenue();
+  idx = CONFIRM - 1;
+  clock = candles[idx].openTime + M15 + 5000;
+  venue2.cur = candles[idx];
+  const fx2 = new FxDreamLive({
+    symbol: "btcusdt", venue: venue2, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir2, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    nightStrictDefault: true,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx2.start();
+  await fx2.setNightStrict(false);
+  idx = CONFIRM;
+  venue2.step(candles[idx]);
+  clock = candles[idx].openTime + M15 + 5000;
+  await fx2.tick();
+  assert.equal(fx2.snapshot().proposals[0]?.auto, true, "/night all phải tự vào ban đêm");
+  assert.equal(fx2.snapshot().proposals[0]?.status, "approved");
+}
+
+/** #37 (/slduong on): phá tạo LL1 đầu tiên + lãi >= 0.5R (chưa tới 2R chốt phần 1) → tự khoá SL Dương 99.12. */
+async function testAutoSlDuongOnLl1(): Promise<void> {
+  const tail: Bar[] = [
+    { open: 99.15, high: 99.35, low: 99.1, close: 99.2 }, // khớp SHORT 99.3 (recent 8-bar low = 99.1)
+    { open: 99.2, high: 99.2, low: 98.5, close: 98.6 },   // đóng 98.6 < 99.1 (LL1) & lãi ~0.66R >= 0.5R -> tự khoá SL Dương!
+    { open: 98.6, high: 99.25, low: 98.55, close: 99.2 }, // quay lên chạm SL Dương 99.12 (không mất -1R!)
+    BELOW,
+  ];
+  const candles = fixture(DAY, tail);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-ll1-"));
+  const venue = new FakeVenue();
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "test", venue, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    autoSlDuongLl1Default: true,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx.start();
+  let lockedAtBar = false;
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx.tick();
+    for (const p of fx.snapshot().proposals.filter((x) => x.status === "pending")) await fx.decide(p.id, true);
+    if (fx.snapshot().position?.slDuongLocked) {
+      lockedAtBar = true;
+      assert.equal(Math.round(fx.snapshot().position!.slNow * 100) / 100, POS_SL, "SL phải dời đúng về SL Dương 99.12");
+    }
+  }
+  assert.equal(lockedAtBar, true, "phá LL1 + lãi >= 0.5R phải tự khoá SL Dương");
+  assert.equal(venue.pos, 0, "nến quay lên phải chạm SL Dương và đóng");
+  const journal = fs.readFileSync(path.join(dir, "fxdream-trades.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const closed = journal.find((e) => e.event === "closed");
+  assert.ok(closed && closed.grossR > 0, `thoát ở SL Dương phải lãi dương, được ${closed?.grossR}`);
+}
+
+/** Shadow Outcome Tracker + /stats: ghi lại lệnh bị bỏ qua (❌) và lệnh cắt sớm (✂️), đo được R tiết kiệm. */
+async function testShadowStatsTracker(): Promise<void> {
+  // 1) Bỏ qua kèo SHORT 99.3, nến sau tăng vọt 100.5 chạm SL -> Shadow ghi nhận -1R (bỏ đúng!).
+  const tailRej: Bar[] = [
+    { open: 99.2, high: 100.6, low: 99.15, close: 100.5 },
+    BELOW,
+  ];
+  const { fx: fxRej } = await replay(fixture(DAY, tailRej), CONFIRM - 1, (f, id) => f.decide(id, false));
+  const shRej = fxRej.snapshot().shadows?.find((s) => s.kind === "rejected");
+  assert.ok(shRej && shRej.done && shRej.shadowR === -1, "Shadow lệnh bỏ qua chạm SL phải ghi shadowR = -1");
+  assert.ok(fxRej.statsText().includes("❌ Bạn bỏ qua (Shadow): 1L"), "statsText phải in thống kê lệnh bỏ qua");
+
+  // 2) Cắt sớm ở 100.12 (-0.77R), nến sau tăng tiếp 100.6 chạm Hard SL (-1.0R) -> /stats báo TIẾT KIỆM +0.23R!
+  const tailCut: Bar[] = [
+    { open: 99.15, high: 99.35, low: 99.1, close: 99.2 },   // khớp SHORT 99.3
+    { open: 99.2, high: 100.18, low: 99.15, close: 100.12 }, // đóng > Key 100 -> cắt sớm -0.77R
+    { open: 100.12, high: 100.6, low: 100.0, close: 100.5 }, // nến sau chạm Hard SL 100.36 -> shadowR = -1R
+  ];
+  const candles = fixture(DAY, tailCut);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-shcut-"));
+  const venue = new FakeVenue();
+  let idx = CONFIRM - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "test", venue, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir, isTradingReady: () => true, params: PARAMS, now: () => clock,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx.start();
+  for (idx = CONFIRM; idx < candles.length; idx++) {
+    venue.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx.tick();
+    for (const p of fx.snapshot().proposals.filter((x) => x.status === "pending")) await fx.decide(p.id, true);
+    const mgmt = fx.snapshot().position?.mgmtAsk;
+    if (mgmt && mgmt.kind === "early-cut") await fx.decideMgmt(mgmt.id, "c");
+  }
+  const shCut = fx.snapshot().shadows?.find((s) => s.kind === "early-cut");
+  assert.ok(shCut && shCut.done && shCut.shadowR === -1 && (shCut.actualR ?? -2) > -0.9, "Shadow cắt sớm phải lưu cả actualR lẫn shadowR = -1");
+  assert.ok(fx.statsText().includes("TIẾT KIỆM +"), `statsText phải báo số R tiết kiệm được, nhận:\n${fx.statsText()}`);
+}
+
+/** Kiểm tra lịch FOMC/CPI/NFP (EST/EDT + override event-calendar.json) & bộ phát hiện zero-lookahead. */
+function testEventKeyCalendarAndDetector(): void {
+  // Kiểm tra chính xác giờ mùa đông (EST = UTC-5) và giờ mùa hè (EDT = UTC-4).
+  assert.equal(etDateToUtcMs("2027-01-27", 14, 0), Date.UTC(2027, 0, 27, 19, 0), "FOMC mùa đông 14:00 EST = 19:00 UTC");
+  assert.equal(etDateToUtcMs("2027-06-09", 14, 0), Date.UTC(2027, 5, 9, 18, 0), "FOMC mùa hè 14:00 EDT = 18:00 UTC");
+  assert.equal(etDateToUtcMs("2027-05-12", 8, 30), Date.UTC(2027, 4, 12, 12, 30), "CPI mùa hè 08:30 EDT = 12:30 UTC");
+  assert.equal(etDateToUtcMs("2027-01-13", 8, 30), Date.UTC(2027, 0, 13, 13, 30), "CPI mùa đông 08:30 EST = 13:30 UTC");
+
+  const upcoming2027 = nextMegaEvents(Date.UTC(2027, 0, 1), 3);
+  assert.equal(upcoming2027.length, 3);
+  assert.equal(upcoming2027[0].type, "NFP", "01/01/2027 -> tin MEGA đầu tiên là NFP 08/01/2027");
+  assert.equal(upcoming2027[1].type, "CPI", "tin thứ 2 là CPI 13/01/2027");
+  assert.equal(upcoming2027[2].type, "FOMC", "tin thứ 3 là FOMC 27/01/2027");
+
+  // Kiểm tra override từ event-calendar.json trong dataDir.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-evcal-"));
+  const customTime = Date.UTC(2031, 5, 15, 18, 0);
+  fs.writeFileSync(path.join(dir, "event-calendar.json"), JSON.stringify([{ time: customTime, type: "FOMC" }]));
+  const cal = buildMegaEventCalendar(dir);
+  assert.ok(cal.some((e) => e.time === customTime && e.type === "FOMC"), "phải nạp được sự kiện từ event-calendar.json");
+
+  // Kiểm tra chết Key khi nến đóng xuyên quá gốc vùng > 0.25 ATR.
+  const base = Date.UTC(2026, 0, 5, 0, 0);
+  const bars: Candle[] = [];
+  for (let i = 0; i < 45; i++) {
+    bars.push({ openTime: base + i * M15, open: 100, high: 100.2, low: 99.8, close: 100, volume: 100 });
+  }
+  const evIdx = 45;
+  bars.push({ openTime: base + evIdx * M15, open: 100.0, high: 101.2, low: 99.95, close: 101.1, volume: 500 }); // FOMC mạnh
+  bars.push({ openTime: base + 46 * M15, open: 101.1, high: 101.3, low: 100.9, close: 101.2, volume: 120 });
+  bars.push({ openTime: base + 47 * M15, open: 101.2, high: 101.3, low: 99.5, close: 99.6, volume: 200 }); // đóng thủng gốc 99.95 - 0.25*ATR -> Key chết
+  const ev = [{ time: bars[evIdx].openTime, type: "FOMC" as const }];
+  const alive = detectEventKeyAtLatest(bars.slice(0, 47), ev);
+  assert.equal(alive.activeKeys.length, 1, "Event Key phải đang sống trước khi bị đóng xuyên");
+  const dead = detectEventKeyAtLatest(bars, ev);
+  assert.equal(dead.activeKeys.length, 0, "đóng xuyên gốc > 0.25 ATR phải xoá Event Key");
+  assert.equal(dead.signal, null);
+}
+
+/** Dựng chuỗi M15 sạch có 1 nến tin FOMC tăng mạnh -> rời vùng -> hồi vào nửa gốc & bật xanh. */
+function eventKeyFixture(base: number): { candles: Candle[]; eventBarIdx: number; triggerIdx: number } {
+  const mk = (i: number, o: number, h: number, l: number, c: number, v = 100): Candle => ({
+    openTime: base + i * M15, open: o, high: h, low: l, close: c, volume: v, quoteVolume: v, takerBuyVolume: v / 2,
+  });
+  const candles: Candle[] = [];
+  // 45 nến nền bình ổn (ATR ~ 0.40, median vol = 100)
+  for (let i = 0; i < 45; i++) {
+    candles.push(mk(i, 100.0, 100.2, 99.8, 100.0, 100));
+  }
+  const eventBarIdx = 45;
+  // Nến tin FOMC: range = 1.15 (>= 1.1*ATR), body = 1.0 (>= 35% range), vol = 500 (>= 1.8*100)
+  // origin-half LONG: zoneLow = 99.95, zoneHigh = (100.0 + 101.0) / 2 = 100.50
+  candles.push(mk(45, 100.0, 101.1, 99.95, 101.0, 500));
+  candles.push(mk(46, 101.0, 101.25, 100.9, 101.15, 110));
+  // Rời vùng >= 0.8 ATR (zoneHigh 100.50 + 0.8*0.44 ≈ 100.85; close 101.40 -> departed = true)
+  candles.push(mk(47, 101.15, 101.5, 101.1, 101.4, 110));
+  // Giữ phía trên đủ cooldown >= 4 nến từ eventBarIdx (49 - 45 = 4)
+  candles.push(mk(48, 101.4, 101.45, 101.0, 101.1, 100));
+  const triggerIdx = 49;
+  // Hồi chạm nửa gốc [99.95, 100.50] (low = 100.20) và đóng nến xanh bật ra > 100.50 (close = 100.80)
+  // stop ≈ 99.95 - 0.2*0.45 ≈ 99.86 -> risk ≈ 0.94 (0.93% ∈ [0.2%, 3.0%]), TP 3R ≈ 103.62
+  candles.push(mk(49, 100.4, 100.85, 100.2, 100.8, 130));
+  // Nến 50: phá đỉnh 8 nến trước (101.5) với lãi ~+0.85R -> kiểm tra EventKey KHÔNG tự dời SL Dương LL1/HH1!
+  candles.push(mk(50, 100.8, 101.7, 100.75, 101.6, 110));
+  // Nến 51: nhúng về sát entry (100.6 < SL Dương 100.98) — nếu bị dời SL sớm đã bị đá văng, nhưng Fixed 3R vẫn sống!
+  candles.push(mk(51, 101.6, 101.65, 100.6, 101.2, 100));
+  // Nến 52: vọt thẳng chạm TP 3R (~103.62+) -> chốt trọn +3R!
+  candles.push(mk(52, 101.2, 104.2, 101.15, 104.0, 140));
+  candles.push(mk(53, 104.0, 104.1, 103.9, 104.0, 100));
+  return { candles, eventBarIdx, triggerIdx };
+}
+
+/** Luồng sống nhánh 5 🔥 Event Key: nhận diện -> /events -> vẽ PNG -> duyệt -> KHÔNG tự dời SL LL1 / KHÔNG chốt non -> ăn trọn Fixed 3R. */
+async function testEventKeyLiveFixed3RAndNoEarlyLl1(): Promise<void> {
+  // Base 00:00 UTC (07:00 VN): trigger bar 49 đóng lúc ~19:30 VN (ban ngày -> hỏi ý).
+  const { candles, eventBarIdx, triggerIdx } = eventKeyFixture(Date.UTC(2026, 2, 10, 0, 0));
+  const extraEvents = [{ time: candles[eventBarIdx].openTime, type: "FOMC" as const }];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-evlive-"));
+  const venue = new FakeVenue();
+  const noStdParams = {
+    ...PARAMS,
+    enableLowerHighBranch: false,
+  };
+  let idx = triggerIdx - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "btcusdt",
+    venue,
+    telegram: { enabled: false, botToken: "", chatId: "" },
+    riskUsd: 5,
+    maxLeverage: 20,
+    dataDir: dir,
+    isTradingReady: () => true,
+    params: noStdParams,
+    now: () => clock,
+    autoSlDuongLl1Default: true,
+    enableEventKeyBranch: true,
+    extraEvents,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+
+  await fx.start();
+  // Sau start() (trước nến retest), /events và /status phải báo ngay Event Key FOMC đang canh!
+  assert.ok(fx.eventsText().includes("FOMC") && fx.eventsText().includes("đã rời vùng"), `eventsText phải hiện Event Key đang canh:\n${fx.eventsText()}`);
+  assert.ok(fx.statusText().includes("🔥 Event Key đang canh: FOMC LONG"), `statusText phải tóm tắt Event Key:\n${fx.statusText()}`);
+
+  let sawTriggerProposal = false;
+  for (idx = triggerIdx; idx < candles.length; idx++) {
+    venue.step(candles[idx]);
+    clock = candles[idx].openTime + M15 + 5000;
+    await fx.tick();
+    const pending = fx.snapshot().proposals.filter((x) => x.status === "pending");
+    if (idx === triggerIdx) {
+      assert.equal(pending.length, 1, "nến retest vùng gốc FOMC phải bắn đúng 1 đề nghị");
+      const p = pending[0];
+      sawTriggerProposal = true;
+      assert.equal(p.branch, "event-key");
+      assert.equal(p.kind, "market");
+      assert.equal(p.dir, "long");
+      assert.equal(p.partial, null, "Event Key phải giữ Fixed 3R (partial = null)");
+      assert.equal(p.eventMeta?.type, "FOMC");
+      assert.equal(p.eventMeta?.touchNumber, 1);
+      const risk = p.entry - p.stop;
+      assert.ok(Math.abs((p.target - p.entry) / risk - 3) < 1e-6, "TP Event Key phải đúng 3.0R");
+      // Kiểm tra duyệt lệnh
+      await fx.decide(p.id, true);
+      assert.ok(fx.snapshot().position, "duyệt Event Key phải mở vị thế ngay");
+      assert.equal(fx.snapshot().position!.partialQty, 0, "không được đặt lệnh chốt non cho Event Key");
+    }
+    if (idx === triggerIdx + 1) {
+      // Nến 50 phá đỉnh 8 nến (+0.85R): với autoSlDuongLl1Default = true, EventKey VẪN không tự dời SL Dương!
+      const pos = fx.snapshot().position;
+      assert.ok(pos, "vị thế phải vẫn đang mở sau nến 50");
+      assert.equal(pos.slDuongLocked, false, "nhánh event-key không được tự khoá SL Dương ở HH1/LL1");
+      assert.equal(pos.slNow, pos.stop, "SL phải giữ nguyên ở mức gốc");
+    }
+    if (idx === triggerIdx + 2) {
+      // Nến 51 nhúng về 100.6 (dưới entry 100.8 nhưng trên hard SL ~99.86) -> vị thế vẫn sống!
+      assert.ok(fx.snapshot().position, "Fixed 3R không bị đá sớm khi giá nhúng nhẹ về entry");
+    }
+  }
+  assert.equal(sawTriggerProposal, true);
+  assert.equal(venue.pos, 0, "nến 52 chạm TP 3R phải đóng vị thế");
+  const journal = fs.readFileSync(path.join(dir, "fxdream-trades.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const closed = journal.find((e) => e.event === "closed");
+  assert.ok(closed && closed.grossR > 2.8, `Event Key ăn trọn Fixed 3R phải đạt ~+3R, nhận ${closed?.grossR}`);
+}
+
+/** Ban đêm 00:00–06:00 VN + /night strict: Event Key vẫn tự vào (kể cả ngược Daily), nhưng vẫn tôn trọng /bias. */
+async function testEventKeyNightAutoAndBiasRespect(): Promise<void> {
+  // Base 09:00 UTC (16:00 VN): nến 49 (49*15p = 12h15p sau) đóng lúc ~04:30 VN (giờ đêm 00:00–06:00!).
+  const { candles, eventBarIdx, triggerIdx } = eventKeyFixture(Date.UTC(2026, 2, 10, 9, 0));
+  assert.equal(isNightVn(candles[triggerIdx].openTime + M15), true, "fixture phải đóng đúng giờ đêm VN");
+  const extraEvents = [{ time: candles[eventBarIdx].openTime, type: "FOMC" as const }];
+  const noStdParams = { ...PARAMS, enableLowerHighBranch: false };
+
+  // 1) /night strict + /bias both -> ban đêm TỰ VÀO Event Key với nửa rủi ro ($2.5).
+  const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-evnight1-"));
+  const venue1 = new FakeVenue();
+  let idx = triggerIdx - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue1.cur = candles[idx];
+  const fx1 = new FxDreamLive({
+    symbol: "btcusdt", venue: venue1, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir1, isTradingReady: () => true, params: noStdParams, now: () => clock,
+    nightStrictDefault: true, enableEventKeyBranch: true, extraEvents,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx1.start();
+  idx = triggerIdx;
+  venue1.step(candles[idx]);
+  clock = candles[idx].openTime + M15 + 5000;
+  await fx1.tick();
+  const p1 = fx1.snapshot().proposals[0];
+  assert.ok(p1 && p1.branch === "event-key" && p1.auto === true && p1.status === "approved", "Event Key ban đêm phải tự vào dù bật /night strict");
+  assert.ok(fx1.snapshot().position && fx1.snapshot().position!.riskUsd <= 2.6, "tự vào ban đêm phải dùng nửa rủi ro ($2.5)");
+
+  // 2) /bias short -> chặn kèo LONG Event Key (kể cả ban đêm) & ghi Shadow bias-skip.
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-evnight2-"));
+  const venue2 = new FakeVenue();
+  idx = triggerIdx - 1;
+  clock = candles[idx].openTime + M15 + 5000;
+  venue2.cur = candles[idx];
+  const fx2 = new FxDreamLive({
+    symbol: "btcusdt", venue: venue2, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir2, isTradingReady: () => true, params: noStdParams, now: () => clock,
+    nightStrictDefault: true, enableEventKeyBranch: true, extraEvents,
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx2.start();
+  await fx2.setBias("short");
+  idx = triggerIdx;
+  venue2.step(candles[idx]);
+  clock = candles[idx].openTime + M15 + 5000;
+  await fx2.tick();
+  const p2 = fx2.snapshot().proposals[0];
+  assert.ok(p2 && p2.branch === "event-key" && p2.status === "skipped", "/bias short phải chặn Event Key LONG");
+  assert.equal(venue2.pos, 0);
+  assert.ok(fx2.snapshot().shadows?.some((s) => s.kind === "bias-skip"), "phải ghi Shadow bias-skip");
+}
+
 function testImageRenders(): void {
   const candles = fixture(DAY, TAIL).slice(-96);
   const svg = buildProposalSvg({
@@ -555,67 +1051,20 @@ function testImageRenders(): void {
   });
   assert.ok(svg.startsWith("<svg") && svg.includes("Đỉnh thấp dần"));
   assert.ok(svg.includes("VOL (vàng = ≥2× trung vị)"), "ảnh phải có panel cột Volume");
+  assert.ok(svg.includes("Chốt 50%"), "ảnh phải hiện nhãn chốt một phần đúng cấu hình");
   const png = renderPng(svg);
   assert.ok(png && png.length > 1000 && png.subarray(1, 4).toString() === "PNG", "resvg phải ra PNG");
-}
 
-/**
- * Nhánh thứ 5 `vol-define-retest`: MẶC ĐỊNH BẬT, chạy độc lập kể cả khi tắt 4 nhánh cũ,
- * gắn sẵn nhãn cảm giác `feel`, và LUÔN HỎI Ý kể cả ban đêm (00:00–06:00 VN).
- */
-async function testVolDefineBranchDefaultOnAndAlwaysAsksAtNight(): Promise<void> {
-  // 140 nến đi ngang quanh 100 -> nến 140 cây vol bự phá vỡ lên 103.5 -> rời trên zoneNear (101.75) -> hồi chạm rồi bật vol bảo vệ tại nến 144 (đóng lúc 01:00 VN)
-  const triggerIdx = 144;
-  // Đặt sao cho nến 144 đóng lúc 01:00 VN (18:00 UTC)
-  const closeAt01Vn = Date.UTC(2026, 0, 10, 18, 0);
-  const baseTime = closeAt01Vn - (triggerIdx + 1) * M15;
-  const bars: Bar[] = [];
-  for (let i = 0; i < 140; i++) {
-    const p = 100 + Math.sin(i * 0.25) * 0.3;
-    bars.push({ open: p, high: p + 0.35, low: p - 0.35, close: p + 0.05, volume: 100 });
-  }
-  // 140: cây vol bự phá vỡ dứt khoát (body 3.4 >> 1.1*ATR, vol 400 >= 2.4*100, close top 30%)
-  // zoneNear = (100.1 + 103.5)/2 = 101.8, invalidation = 99.9
-  bars.push({ open: 100.1, high: 103.7, low: 99.9, close: 103.5, volume: 400 });
-  // 141..142: rời hẳn trên zoneNear 101.8
-  bars.push({ open: 103.5, high: 104.2, low: 102.6, close: 103.8, volume: 110 });
-  bars.push({ open: 103.8, high: 104.0, low: 102.4, close: 102.7, volume: 105 });
-  // 143: hồi xuống chạm vùng bảo vệ 101.8 (low 101.5 <= 101.8, không đóng thủng 99.9)
-  bars.push({ open: 102.7, high: 102.8, low: 101.5, close: 101.7, volume: 115 });
-  // 144 (trigger): bật xanh từ vùng bảo vệ kèm vol 200 (>= 1.2x medVol12), đóng 102.9 > 101.8, clv >= 0.6
-  bars.push({ open: 101.7, high: 103.1, low: 101.4, close: 102.9, volume: 200 });
-  // 145: nến khớp & chạy tiếp
-  bars.push({ open: 102.9, high: 103.6, low: 102.5, close: 103.4, volume: 120 });
-
-  const candles: Candle[] = bars.map((b, i) => ({
-    openTime: baseTime + i * M15, open: b.open, high: b.high, low: b.low, close: b.close,
-    volume: b.volume ?? 100, quoteVolume: b.volume ?? 100, takerBuyVolume: (b.volume ?? 100) / 2,
-  }));
-  assert.equal(isNightVn(candles[triggerIdx].openTime + M15), true, "fixture phải đóng vào ban đêm VN");
-
-  const allOldOff = { ...PARAMS, enableLowerHighBranch: false };
-  let asked = 0;
-  const { fx, journal } = await replay(
-    candles,
-    triggerIdx - 1,
-    async (f, id) => { asked++; await f.decide(id, true); },
-    undefined,
-    allOldOff,
-    { symbol: "xauusdt", stateName: "fxdream-xauusdt" },
-  );
-  const p = fx.snapshot().proposals[0];
-  assert.ok(p, "nhánh vol-define-retest mặc định bật phải phát đề nghị");
-  assert.equal(p.branch, "vol-define-retest");
-  assert.equal(p.kind, "market");
-  assert.equal(p.dir, "long");
-  assert.equal(p.auto, false, "vol-define-retest phải luôn hỏi ý kể cả ban đêm");
-  assert.equal(asked, 1);
-  assert.ok(p.feel, "đề nghị phải có nhãn cảm giác bối cảnh `feel`");
-  // XAU dùng TP 6R
-  const rr = Math.abs(p.target - p.entry) / Math.abs(p.entry - p.stop);
-  assert.ok(rr > 5.8 && rr < 6.2, `vàng vol-define-retest phải đặt TP 6R, được ${rr.toFixed(2)}R`);
-  const opened = journal.find((e) => e.event === "opened");
-  assert.ok(opened && opened.branch === "vol-define-retest", "journal phải ghi nhận đúng branch");
+  // Kiểm tra vẽ ảnh Event Key có khung vùng gốc dài từ mép trái (không bị cắt nhãn).
+  const evSvg = buildProposalSvg({
+    candles, dir: "long", title: "LONG BTCUSDT · 🔥 Event Key FOMC", subtitle: "vào MARKET (Phát 1/2)",
+    keyPrice: 99.2, otherKeys: [],
+    box: { low: 99.1, high: 99.5, startTime: candles[0].openTime, endTime: candles[91].openTime, label: "🔥 FOMC gốc" },
+    entry: 99.6, stop: 99.0, target: 101.4, partial: null, marks: [], signalTime: candles[91].openTime, footer: ["a", "b"],
+  });
+  assert.ok(evSvg.includes("🔥 FOMC gốc") && evSvg.includes('text-anchor="start"'), "nhãn box sát mép trái phải vẽ vào trong không bị cắt");
+  const evPng = renderPng(evSvg);
+  assert.ok(evPng && evPng.length > 1000 && evPng.subarray(1, 4).toString() === "PNG");
 }
 
 (async () => {
@@ -644,7 +1093,16 @@ async function testVolDefineBranchDefaultOnAndAlwaysAsksAtNight(): Promise<void>
   await testCancelEdit();
   await testUndefinedOptionsKeepDefaults();
   await testReopenHourAsksAndClosedBarsDropped();
-  await testVolDefineBranchDefaultOnAndAlwaysAsksAtNight();
+  await testBiasFiltersAndKeepsNightAuto();
+  await testEarlyCutOnCloseBeyondKey();
+  await testAntiNhayAndKeep();
+  await testSleep2230LockSlDuong();
+  await testNightStrictFilter();
+  await testAutoSlDuongOnLl1();
+  await testShadowStatsTracker();
+  testEventKeyCalendarAndDetector();
+  await testEventKeyLiveFixed3RAndNoEarlyLl1();
+  await testEventKeyNightAutoAndBiasRespect();
   testImageRenders();
   console.log("FX Dream live tests: OK");
 })().catch((err) => {

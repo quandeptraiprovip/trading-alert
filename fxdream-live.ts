@@ -46,14 +46,6 @@ import {
   runKeyVolumeCandidates,
 } from "./key-volume";
 import {
-  detectFeelSignals,
-  evaluateFeelContextAt,
-  FeelContextTags,
-  feelParamsFor,
-  FeelSignal,
-  formatFeelLine,
-} from "./fxdream-feel";
-import {
   InlineButton,
   TelegramCallback,
   TelegramConfig,
@@ -65,6 +57,27 @@ import {
   sendTelegramPhoto,
 } from "./telegram";
 import { buildProposalSvg, renderPng, ProposalMark } from "./fxdream-image";
+import {
+  CopilotContext,
+  evaluateCopilotContext,
+  formatCopilotCaptionLines,
+  formatCopilotFooterLine,
+  MacroBias,
+  positiveStopPrice,
+} from "./fxdream-context";
+import {
+  ActiveEventKey,
+  buildMegaEventCalendar,
+  detectEventKeyAtLatest,
+  EVENT_KEY_CONFIG,
+  EventKeyParams,
+  EventKeySignal,
+  MegaEvent,
+  MegaEventType,
+} from "./fxdream-event-key";
+
+export type { MacroBias } from "./fxdream-context";
+export type FxBranch = KeyVolumeEntryPlan["branch"] | "event-key";
 
 /** Phần BinanceFutures mà module dùng — test thay bằng sàn giả. */
 export interface FxVenue {
@@ -93,7 +106,6 @@ export interface FxVenue {
 type Dir = "long" | "short";
 type Kind = "market" | "limit";
 type ProposalStatus = "pending" | "approved" | "rejected" | "expired" | "failed" | "skipped";
-export type FxBranch = KeyVolumeEntryPlan["branch"] | "vol-define-retest";
 
 export interface FxProposal {
   id: string;
@@ -105,7 +117,7 @@ export interface FxProposal {
   entry: number;
   stop: number;
   target: number;
-  /** Giá chốt 33% (+1R), null khi mục tiêu không xa hơn 1R. */
+  /** Giá chốt một phần (null nếu mục tiêu ngắn hơn mốc chốt hoặc là nhánh EventKey Fixed 3R). */
   partial: number | null;
   /** Lúc nến tín hiệu ĐÓNG. */
   createdAt: number;
@@ -118,8 +130,17 @@ export interface FxProposal {
   edited?: ("entry" | "sl" | "tp")[];
   /** Thất bại vì sàn báo lỗi (không phải vì luật) — còn hạn thì được bấm 🔁 Thử lại. */
   retryable?: boolean;
-  /** Nhãn cảm giác bối cảnh (Daily chain/vị trí/sệ/V-shape/phiên) — thuần hiển thị hỗ trợ duyệt. */
-  feel?: FeelContextTags;
+  /** Thẻ bối cảnh khách quan FX Dream (Chuỗi Daily #39, Mother Bar #46, độ tươi Key #35, Biên độ #36, SL 2× #18). */
+  copilot?: CopilotContext;
+  /** Thông tin tin MEGA nếu tín hiệu thuộc nhánh `event-key` (FOMC/CPI/NFP). */
+  eventMeta?: {
+    type: MegaEventType;
+    eventTime: number;
+    eventBarTime: number;
+    zoneLow: number;
+    zoneHigh: number;
+    touchNumber: number;
+  };
 }
 
 interface FxWorking {
@@ -134,6 +155,37 @@ interface FxWorking {
   expiresAt: number;
   placedAt: number;
   riskUsd: number;
+  keyPrice?: number | null;
+}
+
+/** Cảnh báo quản trị lệnh chủ động (#37 / RBkUWzoStvg): cắt sớm đóng qua Key, nhây 6 nến, nhắc 22h30 trước khi ngủ. */
+interface FxMgmtAsk {
+  id: string;
+  kind: "early-cut" | "nhay" | "sleep";
+  text: string;
+  posSl: number | null;
+  messageId: number | null;
+}
+
+/** Ghi nhận đối chứng Shadow Outcome cho /stats: so sánh lệnh bạn duyệt ✅ vs bạn bỏ ❌ vs tự vào đêm vs cắt sớm. */
+export interface FxShadow {
+  id: string;
+  kind: "approved" | "auto-night" | "rejected" | "expired" | "bias-skip" | "early-cut";
+  dir: Dir;
+  entry: number;
+  stop: number;
+  target: number;
+  openedAt: number;
+  alignedDaily: boolean | null;
+  keyTouchCount: number | null;
+  isNight: boolean;
+  /** R thực tế (có ở approved / auto-night / early-cut). */
+  actualR: number | null;
+  /** R giả lập nếu giữ nguyên tới SL/TP gốc (để chấm độ chuẩn mắt duyệt & số R tiết kiệm khi cắt sớm). */
+  shadowR: number | null;
+  done: boolean;
+  /** Chỉ mô phỏng shadow trên các nến M15 có openTime > simFromBarTime (zero-lookahead). */
+  simFromBarTime: number;
 }
 
 interface FxPosition {
@@ -142,7 +194,7 @@ interface FxPosition {
   qty: number;
   entry: number;
   stop: number;
-  /** SL ĐANG đặt trên sàn (= stop, hoặc = entry sau khi chốt 33%). */
+  /** SL ĐANG đặt trên sàn (= stop, hoặc SL dương sau khi chốt một phần / tạo LL1-HH1). */
   slNow: number;
   target: number;
   partial: number | null;
@@ -152,6 +204,20 @@ interface FxPosition {
   openedAt: number;
   riskUsd: number;
   branch: FxBranch;
+  /** Mốc Key của lệnh (nếu có) — dùng cho cảnh báo cắt sớm khi nến đóng ngược qua Key (RBkUWzoStvg). */
+  keyPrice?: number | null;
+  /** Cực trị 8 nến M15 trước entry để phát hiện HH1/LL1 đầu tiên cho tự dời SL Dương (#37). */
+  structureRef?: number | null;
+  /** Đã khoá SL dương (qua HH1/LL1 hoặc qua nút 22:30). */
+  slDuongLocked?: boolean;
+  /** Mốc mở nến M15 lúc mở vị thế & thống kê theo dõi chống nhây (#37). */
+  openedBarTime?: number;
+  barsSinceOpen?: number;
+  maxFavorableR?: number;
+  earlyCutAlerted?: boolean;
+  nhayAlerted?: boolean;
+  sleepAlertDate?: string;
+  mgmtAsk?: FxMgmtAsk | null;
   /** Đề nghị dời SL trailing đang chờ bạn trả lời. */
   trailAsk?: FxTrailAsk | null;
   /** Lúc mở nến swing trailing gần nhất đã xét — mỗi swing chỉ hỏi một lần, như backtest. */
@@ -172,9 +238,17 @@ interface FxTrailAsk {
 
 interface FxState {
   lastBarTime: number;
+  /** Công tắc định hướng vĩ mô/tuần do bạn đặt qua /bias (mặc định "both" = giữ nguyên 2 chiều). */
+  bias?: MacroBias;
+  /** Siết riêng lệnh tự vào ban đêm 00:00–06:00: chỉ tự vào khi thuận/trung tính Daily & Key Phát 1–2 (/night strict|all). */
+  nightStrict?: boolean;
+  /** Tự khoá SL Dương ngay khi giá phá tạo cấu trúc HH1/LL1 đầu tiên + lãi ≥0,5R (#37; /slduong on|off). */
+  autoSlDuongLl1?: boolean;
   /** Đề nghị đang chờ bạn gõ giá mới sau khi bấm ✏️ Sửa. */
   editingId?: string | null;
   proposals: FxProposal[];
+  /** Lịch sử đối chứng Shadow Outcome cho /stats (tối đa 200 bản ghi gần nhất). */
+  shadows?: FxShadow[];
   working: FxWorking | null;
   position: FxPosition | null;
 }
@@ -196,8 +270,18 @@ export interface FxDreamLiveOptions {
   stateName?: string;
   /** true nếu nến mở lúc `ms` rơi vào giờ thị trường đóng cửa — nến đó bị bỏ. Mặc định: không bao giờ. */
   marketClosed?: (ms: number) => boolean;
-  /** Bật nhánh thứ 5 `vol-define-retest` (mặc định: true). Nhánh này luôn hỏi duyệt, không tự vào ban đêm. */
-  enableVolDefine?: boolean;
+  /** Đệm SL dương (#37) cộng thêm vào giá vào để bù phí 2 chiều + "tô phở" (mặc định 0,18%). */
+  positiveStopBufferFrac?: number;
+  /** Mặc định bật lọc chặt ban đêm (/night strict) nếu state chưa đặt (bot live: true; test cũ: false). */
+  nightStrictDefault?: boolean;
+  /** Mặc định bật tự khoá SL Dương ở LL1/HH1 (#37) nếu state chưa đặt (bot live: true; test cũ: false). */
+  autoSlDuongLl1Default?: boolean;
+  /** Bật nhánh thứ 5 `🔥 Event Key (FOMC/CPI/NFP)` đã qua kiểm định 8 cổng (mặc định true). */
+  enableEventKeyBranch?: boolean;
+  /** Tham số cho nhánh Event Key (mặc định EVENT_KEY_CONFIG). */
+  eventKeyParams?: EventKeyParams;
+  /** Sự kiện FOMC/CPI/NFP bổ sung (dùng cho test hoặc bổ sung thủ công). */
+  extraEvents?: MegaEvent[];
 }
 
 const M15 = TF_MS["15m"];
@@ -210,6 +294,10 @@ const MAX_EDIT_DEVIATION = 0.2;
 /** Sau khi thị trường mở lại, tín hiệu trong khoảng này luôn hỏi ý (không tự vào ban đêm). */
 const REOPEN_ASK_MS = 60 * 60_000;
 const PARTIAL_FRACTION = 0.33;
+/** Đệm SL dương mặc định: 0,18% ≈ phí taker 2 chiều Binance (0,10–0,14%) + đệm nhỏ (#37). */
+const DEFAULT_POSITIVE_STOP_BUFFER = 0.0018;
+/** Số nến M15 chưa chạy >= 0.5R mà đóng âm thì bắn cảnh báo "nhây" (#37). */
+const NHAY_BARS = 6;
 /** Giá thanh lý phải cách entry ít nhất gấp này lần khoảng SL, để SL luôn chạm trước thanh lý. */
 const LIQ_BUFFER = 1.5;
 /** Phần ký quỹ duy trì + phí bị trừ khỏi khoảng thanh lý (ISOLATED ≈ 1/đòn bẩy − tỉ lệ này); để rộng cho chắc. */
@@ -220,7 +308,7 @@ const BRANCH_LABEL: Record<FxBranch, string> = {
   "volume-reversal": "Key + cụm nến đảo chiều",
   "key-trap": "Trap qua key",
   "key-lower-high": "Đỉnh thấp dần sau key",
-  "vol-define-retest": "Vol bự định hình trend + retest bảo vệ",
+  "event-key": "🔥 Event Key (FOMC/CPI/NFP)",
 };
 
 function closeSide(dir: Dir): OrderSide {
@@ -326,7 +414,9 @@ export class FxDreamLive {
   private candles: Candle[] = [];
   private lock: Promise<void> = Promise.resolve();
   /** Nến/key/kế hoạch của từng đề nghị để vẽ lại ảnh khi bạn sửa giá. Mất khi khởi động lại. */
-  private readonly visuals = new Map<string, { bars: Candle[]; keys: number[]; plan?: KeyVolumeEntryPlan; feelSig?: FeelSignal }>();
+  private readonly visuals = new Map<string, { bars: Candle[]; keys: number[]; plan?: KeyVolumeEntryPlan; eventSignal?: EventKeySignal }>();
+  /** Các vùng Event Key (FOMC/CPI/NFP) đang sống và được theo dõi trên mã này. */
+  private activeEventKeys: ActiveEventKey[] = [];
   /** Lý do khoá giao dịch (vị thế/lệnh lạ trên sàn). null = không khoá. */
   blocked: string | null = null;
   lastDataAt = 0;
@@ -344,7 +434,12 @@ export class FxDreamLive {
       fetchClosed: opts.fetchClosed ?? ((bars) => fetchClosedFapi(opts.symbol, bars)),
       stateName: opts.stateName ?? "fxdream",
       marketClosed: opts.marketClosed ?? (() => false),
-      enableVolDefine: opts.enableVolDefine ?? true,
+      positiveStopBufferFrac: opts.positiveStopBufferFrac ?? DEFAULT_POSITIVE_STOP_BUFFER,
+      nightStrictDefault: opts.nightStrictDefault ?? false,
+      autoSlDuongLl1Default: opts.autoSlDuongLl1Default ?? false,
+      enableEventKeyBranch: opts.enableEventKeyBranch ?? true,
+      eventKeyParams: opts.eventKeyParams ?? EVENT_KEY_CONFIG,
+      extraEvents: opts.extraEvents ?? [],
     };
     this.idPrefix = opts.symbol.toLowerCase().replace(/usdt$/, "");
     this.stateFile = path.join(opts.dataDir, `${this.o.stateName}-state.json`);
@@ -372,6 +467,9 @@ export class FxDreamLive {
    */
   private save(): void {
     this.state.proposals = this.state.proposals.slice(-50);
+    if (this.state.shadows && this.state.shadows.length > 200) {
+      this.state.shadows = this.state.shadows.slice(-200);
+    }
     try {
       atomicWriteFileSync(this.stateFile, JSON.stringify(this.state, null, 2));
       if (this.saveFailing) {
@@ -415,6 +513,86 @@ export class FxDreamLive {
     return id.startsWith(this.idPrefix);
   }
 
+  /** Hướng /bias hiện tại (mặc định "both" = cho phép cả 2 chiều). */
+  getBias(): MacroBias {
+    return this.state.bias ?? "both";
+  }
+
+  /** Đặt hướng /bias do bạn quyết định theo vĩ mô/tuần (#25 / #48). */
+  setBias(bias: MacroBias): Promise<string> {
+    return this.serial(async () => {
+      this.state.bias = bias;
+      this.save();
+      const label = bias === "both" ? "Cả 2 chiều (both)" : bias === "long" ? "CHỈ LONG" : bias === "short" ? "CHỈ SHORT" : "TẮT (tạm dừng vào lệnh mới)";
+      return `🧭 ${this.o.symbol.toUpperCase()} /bias → ${label}`;
+    });
+  }
+
+  /** Chế độ lọc tự vào ban đêm 00:00–06:00 (/night strict | all). */
+  getNightStrict(): boolean {
+    return this.state.nightStrict ?? this.o.nightStrictDefault;
+  }
+
+  setNightStrict(strict: boolean): Promise<string> {
+    return this.serial(async () => {
+      this.state.nightStrict = strict;
+      this.save();
+      return strict
+        ? `🌙 ${this.o.symbol.toUpperCase()} /night STRICT — ban đêm chỉ tự vào khi thuận/trung tính Daily & Key Phát 1–2 (ngược Daily hoặc Key nhai ≥3 sẽ hỏi).`
+        : `🌙 ${this.o.symbol.toUpperCase()} /night ALL — ban đêm tự vào mọi tín hiệu TP ≥ 1R (tuân /bias).`;
+    });
+  }
+
+  /** Chế độ tự khoá SL Dương ngay khi phá HH1/LL1 + lãi ≥0,5R (#37; /slduong on | off). */
+  getAutoSlDuongLl1(): boolean {
+    return this.state.autoSlDuongLl1 ?? this.o.autoSlDuongLl1Default;
+  }
+
+  setAutoSlDuongLl1(on: boolean): Promise<string> {
+    return this.serial(async () => {
+      this.state.autoSlDuongLl1 = on;
+      this.save();
+      return `🔒 ${this.o.symbol.toUpperCase()} /slduong LL1 → ${on ? "BẬT (tự khoá SL Dương khi phá HH1/LL1 + ≥0.5R)" : "TẮT (chỉ dời SL Dương sau khi chốt 50%)"}`;
+    });
+  }
+
+  /** Ghi bản ghi Shadow Outcome (tránh ghi trùng theo id + kind). */
+  private recordShadow(entry: FxShadow): void {
+    const list = (this.state.shadows ??= []);
+    if (list.some((s) => s.id === entry.id && s.kind === entry.kind)) return;
+    list.push(entry);
+  }
+
+  /** Cập nhật toàn bộ Shadow đang chạy trên nến M15 vừa đóng (SL trước khi chạm cả 2; tối đa 14 ngày). */
+  private stepShadows(bar: Candle): void {
+    const list = this.state.shadows;
+    if (!list?.length) return;
+    let changed = false;
+    const maxAgeMs = 14 * TF_MS["1d"];
+    for (const s of list) {
+      if (s.done || bar.openTime <= s.simFromBarTime) continue;
+      const long = s.dir === "long";
+      const risk = Math.abs(s.entry - s.stop);
+      if (!(risk > 0)) { s.done = true; s.shadowR = 0; changed = true; continue; }
+      const hitSl = long ? bar.low <= s.stop : bar.high >= s.stop;
+      const hitTp = long ? bar.high >= s.target : bar.low <= s.target;
+      if (hitSl) {
+        s.shadowR = -1;
+        s.done = true;
+        changed = true;
+      } else if (hitTp) {
+        s.shadowR = Math.abs(s.target - s.entry) / risk;
+        s.done = true;
+        changed = true;
+      } else if (bar.openTime - s.openedAt >= maxAgeMs) {
+        s.shadowR = (long ? bar.close - s.entry : s.entry - bar.close) / risk;
+        s.done = true;
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+  }
+
   /** Nến lúc thị trường đóng cửa bị bỏ hẳn, như dữ liệu FX (backtest scripts/exp-keyvol-gold.ts). */
   private tradable(candles: Candle[]): Candle[] {
     return candles.filter((c) => !this.o.marketClosed(c.openTime));
@@ -431,6 +609,11 @@ export class FxDreamLive {
     const last = this.candles.at(-1);
     // KHÔNG replay: tín hiệu chỉ xét từ nến đóng SAU lúc khởi động (bẫy deploy 09/08).
     if (last) this.state.lastBarTime = last.openTime;
+    // Nạp ngay danh sách Event Key đang sống để /events và /status hiển thị lập tức (KHÔNG bắn tín hiệu cũ).
+    if (this.o.enableEventKeyBranch && this.candles.length >= 41) {
+      const evs = buildMegaEventCalendar(this.o.dataDir, this.o.extraEvents);
+      this.activeEventKeys = detectEventKeyAtLatest(this.candles, evs, this.o.eventKeyParams).activeKeys;
+    }
     for (const p of this.state.proposals) {
       if (p.status === "pending") {
         p.status = "expired";
@@ -527,6 +710,47 @@ export class FxDreamLive {
     const closeTime = bars[L].openTime + M15;
     const atr = atrSeriesForward(bars);
 
+    // Cập nhật Shadow Outcome cho toàn bộ lệnh đã bỏ qua / cắt sớm trên nến vừa đóng.
+    this.stepShadows(bars[L]);
+
+    // Cập nhật thống kê vị thế, tự khoá SL Dương LL1 (#37 nếu bật) & bắn cảnh báo quản trị chủ động — KHÔNG tự đóng lệnh.
+    if (this.state.position && this.o.venue && this.o.isTradingReady()) {
+      const pos = this.state.position;
+      if (bars[L].openTime > (pos.openedBarTime ?? 0)) {
+        const risk = Math.abs(pos.entry - pos.stop);
+        const long = pos.dir === "long";
+        const fav = risk > 0
+          ? (long ? (bars[L].high - pos.entry) / risk : (pos.entry - bars[L].low) / risk)
+          : 0;
+        pos.barsSinceOpen = (pos.barsSinceOpen ?? 0) + 1;
+        pos.maxFavorableR = Math.max(pos.maxFavorableR ?? 0, fav);
+        this.save();
+
+        // Tự khoá SL Dương ngay khi phá tạo cấu trúc HH1/LL1 đầu tiên + lãi >= 0.5R (#37).
+        // Riêng nhánh `event-key` bỏ qua tự dời LL1 để giữ nguyên edge Fixed 3R đã kiểm định.
+        if (this.getAutoSlDuongLl1() && pos.branch !== "event-key" && !pos.partialDone && !pos.slDuongLocked && pos.structureRef != null && risk > 0) {
+          const curR = (long ? bars[L].close - pos.entry : pos.entry - bars[L].close) / risk;
+          const broke = long ? bars[L].close > pos.structureRef : bars[L].close < pos.structureRef;
+          if (broke && curR >= 0.5) {
+            const psl = this.o.venue.roundPrice(this.o.symbol, positiveStopPrice(pos.entry, pos.dir, this.o.positiveStopBufferFrac));
+            const mark = (await this.o.venue.getPosition(this.o.symbol)).markPrice;
+            const safer = long ? psl > pos.slNow && psl < mark : psl < pos.slNow && psl > mark;
+            if (safer && (await this.moveStop(psl))) {
+              pos.slDuongLocked = true;
+              this.save();
+              await sendTelegram(
+                this.o.telegram,
+                `🔒 ${this.o.symbol.toUpperCase()} đã tạo ${long ? "HH1" : "LL1"} (+${curR.toFixed(2)}R) — tự khoá SL Dương ${fmt(psl)} (#37).`,
+                undefined,
+              );
+            }
+          }
+        }
+
+        await this.checkActiveManagement(bars[L], closeTime);
+      }
+    }
+
     // Trailing stop theo Swing M15 cho runner sau khi đã chốt một phần — hỏi ý trước khi dời (askTrail).
     if (this.state.position?.partialDone && params.trailMode === "swing") {
       const pos = this.state.position;
@@ -554,28 +778,17 @@ export class FxDreamLive {
       if (best) await this.askTrail(best.price, best.swingPrice, best.swingTime, closeTime);
     }
 
-    type Signal = {
-      plan?: KeyVolumeEntryPlan;
-      feelSig?: FeelSignal;
-      planId: string;
-      branch: FxBranch;
-      dir: Dir;
-      keyPrice: number | null;
-      score: number;
-      kind: Kind;
-      entry: number;
-      stop: number;
-      target: number;
-      expiresAt: number;
-    };
+    // Nhánh thứ 5: 🔥 Event Key (FOMC / CPI / NFP) — zero-lookahead, khớp 1-1 bản đã qua kiểm định 8 cổng.
+    const evRes = this.o.enableEventKeyBranch
+      ? detectEventKeyAtLatest(bars, buildMegaEventCalendar(this.o.dataDir, this.o.extraEvents), this.o.eventKeyParams)
+      : { signal: null, activeKeys: [] };
+    this.activeEventKeys = evRes.activeKeys;
+
+    type Signal = { plan: KeyVolumeEntryPlan; kind: Kind; entry: number; stop: number; target: number; expiresAt: number };
     const signals: Signal[] = [];
     for (const c of run.candidates) {
       if (c.index !== L || c.viaLimit) continue;
-      signals.push({
-        plan: c.plan, planId: c.plan.id, branch: c.plan.branch, dir: c.plan.direction,
-        keyPrice: c.plan.key?.price ?? null, score: c.plan.score,
-        kind: "market", entry: c.entry, stop: c.stop, target: c.target, expiresAt: closeTime + MARKET_APPROVAL_MS,
-      });
+      signals.push({ plan: c.plan, kind: "market", entry: c.entry, stop: c.stop, target: c.target, expiresAt: closeTime + MARKET_APPROVAL_MS });
     }
     for (const plan of run.plans) {
       const isLimit = plan.branch === "key-lower-high" || (plan.branch === "sweep-reclaim" && params.sweepEntry === "order-block");
@@ -584,70 +797,112 @@ export class FxDreamLive {
       const gate = resolveEntryLevels(plan, run.levels, plan.obEntryEdge, atr[L], closeTime, params);
       if (!gate.ok) continue;
       signals.push({
-        plan, planId: plan.id, branch: plan.branch, dir: plan.direction,
-        keyPrice: plan.key?.price ?? null, score: plan.score,
-        kind: "limit", entry: plan.obEntryEdge, stop: gate.stop, target: gate.target,
+        plan, kind: "limit", entry: plan.obEntryEdge, stop: gate.stop, target: gate.target,
         expiresAt: closeTime + Math.max(1, params.obLimitBars) * M15,
       });
     }
-    // Nhánh thứ 5 (`vol-define-retest`, mặc định BẬT): chỉ chạy trên cửa sổ đuôi ~600 nến (≈6 ngày) cho nhanh & zero-lookahead.
-    if (this.o.enableVolDefine && bars.length >= 120) {
-      const feelSlice = bars.slice(-600);
-      const feelTargetR = /^XAU/i.test(this.o.symbol) ? 6 : 3;
-      const feelSigs = detectFeelSignals(
-        feelSlice,
-        feelParamsFor(this.o.symbol, { enabledBranches: ["vol-define-retest"], volDefTargetR: feelTargetR }),
-      );
-      const latestOpen = bars[L].openTime;
-      for (const fsig of feelSigs) {
-        if (fsig.signalTime !== latestOpen) continue;
-        signals.push({
-          feelSig: fsig, planId: fsig.id, branch: "vol-define-retest", dir: fsig.dir,
-          keyPrice: fsig.anchorPrice, score: 0,
-          kind: "market", entry: fsig.refClose, stop: fsig.stop, target: fsig.target,
-          expiresAt: closeTime + MARKET_APPROVAL_MS,
-        });
-      }
-    }
-    if (!signals.length) return;
-    // Nhiều tín hiệu một lúc: lấy điểm cao nhất (4 nhánh cũ ưu tiên hơn nếu trùng đúng 1 nến).
-    const best = signals.sort((a, b) => b.score - a.score)[0];
-    const risk = Math.abs(best.entry - best.stop);
+    const evSig = evRes.signal;
+    if (!evSig && !signals.length) return;
+    // Ưu tiên Event Key MEGA nếu trùng nến; ngược lại lấy điểm cao nhất của 4 nhánh chuẩn.
+    const best = evSig ? null : signals.sort((a, b) => b.plan.score - a.plan.score)[0];
+    const dir: Dir = evSig ? evSig.dir : best!.plan.direction;
+    const entry = evSig ? evSig.entry : best!.entry;
+    const stop = evSig ? evSig.stop : best!.stop;
+    const target = evSig ? evSig.target : best!.target;
+    const keyPrice = evSig ? evSig.anchorPrice : (best!.plan.key?.price ?? null);
+    const keyEventTime = evSig ? evSig.eventBarTime : (best!.plan.key?.eventTime ?? null);
+    const risk = Math.abs(entry - stop);
     const partialAtR = params.partialAtR ?? 2;
-    const partialPrice = best.dir === "long" ? best.entry + partialAtR * risk : best.entry - partialAtR * risk;
+    const partialPrice = dir === "long" ? entry + partialAtR * risk : entry - partialAtR * risk;
     const night = isNightVn(closeTime);
     // User 06/10/26: ban đêm chỉ TỰ VÀO khi TP ≥ 1R; dưới 1R (vd 0,21R lúc 01:15) thì hỏi như ban ngày.
-    const thinTarget = Math.abs(best.target - best.entry) < risk;
+    const thinTarget = Math.abs(target - entry) < risk;
     // Vàng vừa mở cửa lại (giờ đầu, vd 05:00 sáng thứ Hai VN) — volume bùng lên dễ sinh key giả: luôn hỏi.
     const justOpened = this.o.marketClosed(bars[L].openTime - REOPEN_ASK_MS);
-    const isVolDef = best.branch === "vol-define-retest";
-    const feelWindow = bars.slice(Math.max(0, L - 599), L + 1);
-    const feel = best.feelSig?.tags ?? evaluateFeelContextAt(feelWindow, feelWindow.length - 1, best.dir);
-    const proposal: FxProposal = {
-      id: `${this.idPrefix}${closeTime.toString(36)}${best.branch.length}`,
-      planId: best.planId,
-      kind: best.kind,
-      dir: best.dir,
-      branch: best.branch,
-      keyPrice: best.keyPrice,
-      entry: best.entry,
-      stop: best.stop,
-      target: best.target,
-      partial: Math.abs(best.target - best.entry) > partialAtR * risk ? partialPrice : null,
-      createdAt: closeTime,
-      expiresAt: best.expiresAt,
-      // Nhánh mới `vol-define-retest` LUÔN hỏi ý bạn duyệt (không tự vào ban đêm).
-      auto: night && !thinTarget && !justOpened && !isVolDef,
-      messageId: null,
-      status: "pending",
-      feel,
-    };
+    const copilot = evaluateCopilotContext(bars, L, dir, entry, stop, keyPrice, keyEventTime, atr[L]);
+    if (evSig) copilot.keyTouchCount = evSig.touchNumber;
+    // /night strict: ban đêm vẫn tự vào khi thuận/trung tính Daily & Key Phát 1–2; ngược Daily hoặc Key nhai ≥3 sẽ chuyển sang hỏi ý.
+    // Riêng nhánh `event-key` luôn chỉ đánh Phát 1–2 và FOMC thường đảo chiều Daily lúc 01–02h sáng nên không chặn theo Daily.
+    const nightStrictReason = !evSig && night && this.getNightStrict()
+      ? (copilot.alignedDaily === false
+          ? "ngược chuỗi Daily (#39)"
+          : copilot.keyTouchCount != null && copilot.keyTouchCount >= 3
+            ? `Key đã nhai ${copilot.keyTouchCount} lần (#35)`
+            : null)
+      : null;
+    const proposal: FxProposal = evSig
+      ? {
+          id: `${this.idPrefix}${closeTime.toString(36)}ev`,
+          planId: evSig.id,
+          kind: "market",
+          dir,
+          branch: "event-key",
+          keyPrice,
+          entry,
+          stop,
+          target,
+          // Event Key giữ trọn Fixed 3R (kiểm định BTC/XAU/SOL: Fixed 3R vượt trội 50%@2R + trailing).
+          partial: null,
+          createdAt: closeTime,
+          expiresAt: closeTime + MARKET_APPROVAL_MS,
+          auto: night && !thinTarget && !justOpened,
+          messageId: null,
+          status: "pending",
+          copilot,
+          eventMeta: {
+            type: evSig.eventType,
+            eventTime: evSig.eventTime,
+            eventBarTime: evSig.eventBarTime,
+            zoneLow: evSig.zoneLow,
+            zoneHigh: evSig.zoneHigh,
+            touchNumber: evSig.touchNumber,
+          },
+        }
+      : {
+          id: `${this.idPrefix}${closeTime.toString(36)}${best!.plan.branch.length}`,
+          planId: best!.plan.id,
+          kind: best!.kind,
+          dir,
+          branch: best!.plan.branch,
+          keyPrice,
+          entry,
+          stop,
+          target,
+          partial: Math.abs(target - entry) > partialAtR * risk ? partialPrice : null,
+          createdAt: closeTime,
+          expiresAt: best!.expiresAt,
+          auto: night && !thinTarget && !justOpened && nightStrictReason == null,
+          messageId: null,
+          status: "pending",
+          copilot,
+        };
 
+    const bias = this.getBias();
+    const biasBlocked = bias === "off" || (bias !== "both" && bias !== proposal.dir);
     const busy = this.state.position ? "đang có vị thế" : this.state.working ? "đang có lệnh chờ" : null;
     const keys = run.levels.filter((k) => isKeyVolumeLevelActive(k, closeTime)).map((k) => k.price);
-    this.visuals.set(proposal.id, { bars, keys, plan: best.plan, feelSig: best.feelSig });
+    this.visuals.set(proposal.id, evSig ? { bars, keys, eventSignal: evSig } : { bars, keys, plan: best!.plan });
     for (const id of [...this.visuals.keys()].slice(0, -20)) this.visuals.delete(id);
     const png = this.render(proposal);
+
+    if (biasBlocked) {
+      proposal.status = "skipped";
+      proposal.note = bias === "off" ? "/bias đang TẮT" : `ngược /bias ${bias.toUpperCase()}`;
+      this.state.proposals.push(proposal);
+      this.recordShadow({
+        id: proposal.id, kind: "bias-skip", dir: proposal.dir, entry: proposal.entry, stop: proposal.stop, target: proposal.target,
+        openedAt: closeTime, alignedDaily: copilot.alignedDaily, keyTouchCount: copilot.keyTouchCount, isNight: night,
+        actualR: null, shadowR: null, done: false, simFromBarTime: this.state.lastBarTime,
+      });
+      this.save();
+      const why = bias === "off"
+        ? "⛔ Bỏ qua: /bias đang TẮT cho mã này (kể cả ban đêm). Gõ /bias để mở lại."
+        : `⛔ Bỏ qua: tín hiệu ${proposal.dir.toUpperCase()} ngược /bias ${bias.toUpperCase()} bạn đã đặt.`;
+      const caption = `${this.caption(proposal)}\n\n${why}`;
+      if (png) await sendTelegramPhoto(this.o.telegram, png, caption);
+      else await sendTelegram(this.o.telegram, caption, undefined);
+      return;
+    }
 
     if (busy || !this.canTrade()) {
       proposal.status = "skipped";
@@ -676,17 +931,23 @@ export class FxDreamLive {
       this.save();
       return;
     }
-    const why = isVolDef
-      ? "nhánh mới vol-define-retest (luôn hỏi bạn duyệt)"
-      : justOpened
-        ? "thị trường vừa mở cửa lại"
-        : `TP chỉ ${(Math.abs(best.target - best.entry) / risk).toFixed(2)}R (< 1R)`;
+    const why = justOpened
+      ? "thị trường vừa mở cửa lại"
+      : thinTarget
+        ? `TP chỉ ${(Math.abs(target - entry) / risk).toFixed(2)}R (< 1R)`
+        : `${nightStrictReason} (/night strict)`;
     await this.sendAsk(proposal, png, night ? `🌙 Giờ đêm nhưng ${why} — KHÔNG tự vào, hỏi ý bạn.\n` : "");
   }
 
   private render(p: FxProposal): Buffer | null {
     const v = this.visuals.get(p.id);
-    return v ? renderPng(buildProposalSvg(this.imageInput(p, v.bars, v.keys, v.plan, v.feelSig))) : null;
+    if (!v) return null;
+    const input = v.eventSignal
+      ? this.eventImageInput(p, v.bars, v.keys, v.eventSignal)
+      : v.plan
+        ? this.imageInput(p, v.bars, v.keys, v.plan)
+        : null;
+    return input ? renderPng(buildProposalSvg(input)) : null;
   }
 
   /** Gửi ảnh hỏi ý kèm ba nút ✅ / ✏️ / ❌. */
@@ -709,38 +970,22 @@ export class FxDreamLive {
     this.save();
   }
 
-  private imageInput(p: FxProposal, bars: Candle[], keys: number[], plan?: KeyVolumeEntryPlan, feelSig?: FeelSignal) {
+  private imageInput(p: FxProposal, bars: Candle[], keys: number[], plan: KeyVolumeEntryPlan) {
     const view = bars.slice(-96);
     const marks: ProposalMark[] = [];
-    let box: { low: number; high: number; startTime: number; endTime: number; label?: string } | null = null;
-    let signalTime = p.createdAt - M15;
-
-    if (plan) {
-      const tip = bars[plan.tipIndex];
-      if (plan.branch === "key-lower-high" && tip) {
-        if (plan.priorExtremeTime != null) {
-          marks.push({ time: plan.priorExtremeTime, price: plan.structuralStop, label: p.dir === "short" ? "Đỉnh trước" : "Đáy trước" });
-        }
-        marks.push({ time: tip.openTime, price: p.dir === "short" ? tip.high : tip.low, label: p.dir === "short" ? "Đỉnh thấp hơn" : "Đáy cao hơn" });
-      } else if (plan.branch === "sweep-reclaim" && plan.sweepBreakTime != null) {
-        marks.push({ time: plan.sweepBreakTime, price: plan.structuralStop, label: "Râu quét" });
-      } else if (plan.branch === "key-trap") {
-        marks.push({ time: bars[plan.tipIndex]?.openTime ?? plan.triggerTime, price: plan.structuralStop, label: "Cực trị trap" });
+    const tip = bars[plan.tipIndex];
+    if (plan.branch === "key-lower-high" && tip) {
+      if (plan.priorExtremeTime != null) {
+        marks.push({ time: plan.priorExtremeTime, price: plan.structuralStop, label: p.dir === "short" ? "Đỉnh trước" : "Đáy trước" });
       }
-      const showBox = p.kind === "limit" || plan.branch === "volume-reversal";
-      if (showBox) {
-        box = { low: plan.obLow, high: plan.obHigh, startTime: plan.triggerTime - (Math.max(1, plan.clusterBars) - 1) * M15, endTime: plan.triggerTime };
-      }
-      signalTime = plan.triggerTime;
-    } else if (feelSig) {
-      marks.push({ time: feelSig.signalTime, price: feelSig.refClose, label: "Retest bảo vệ" });
-      if (feelSig.zoneLow != null && feelSig.zoneHigh != null && feelSig.originTime != null) {
-        box = { low: feelSig.zoneLow, high: feelSig.zoneHigh, startTime: feelSig.originTime, endTime: feelSig.signalTime, label: "Vùng vol định hình" };
-      }
-      signalTime = feelSig.signalTime;
+      marks.push({ time: tip.openTime, price: p.dir === "short" ? tip.high : tip.low, label: p.dir === "short" ? "Đỉnh thấp hơn" : "Đáy cao hơn" });
+    } else if (plan.branch === "sweep-reclaim" && plan.sweepBreakTime != null) {
+      marks.push({ time: plan.sweepBreakTime, price: plan.structuralStop, label: "Râu quét" });
+    } else if (plan.branch === "key-trap") {
+      marks.push({ time: bars[plan.tipIndex]?.openTime ?? plan.triggerTime, price: plan.structuralStop, label: "Cực trị trap" });
     }
-
     const visibleMarks = marks.filter((m) => m.time >= view[0].openTime);
+    const showBox = p.kind === "limit" || plan.branch === "volume-reversal";
     const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
     return {
       candles: view,
@@ -751,14 +996,48 @@ export class FxDreamLive {
         : `LIMIT ${p.edited?.includes("entry") ? "ở giá bạn đặt" : "ở mép order block"}, sống tới ${vnTime(p.expiresAt)}`}`,
       keyPrice: p.keyPrice,
       otherKeys: keys,
-      box,
+      box: showBox
+        ? { low: plan.obLow, high: plan.obHigh, startTime: plan.triggerTime - (Math.max(1, plan.clusterBars) - 1) * M15, endTime: plan.triggerTime }
+        : null,
       entry: p.entry,
       stop: p.stop,
       target: p.target,
       partial: p.partial,
       partialLabel: `Chốt ${partialPct}%`,
       marks: visibleMarks,
-      signalTime,
+      signalTime: plan.triggerTime,
+      footer: this.footer(p),
+    };
+  }
+
+  private eventImageInput(p: FxProposal, bars: Candle[], keys: number[], ev: EventKeySignal) {
+    const view = bars.slice(-96);
+    const marks: ProposalMark[] = [];
+    if (ev.eventBarTime >= view[0].openTime) {
+      marks.push({ time: ev.eventBarTime, price: ev.anchorPrice, label: `Tin ${ev.eventType}` });
+    }
+    return {
+      candles: view,
+      dir: p.dir,
+      title: `${p.dir === "long" ? "LONG" : "SHORT"} ${this.o.symbol.toUpperCase()} · 🔥 Event Key ${ev.eventType}`,
+      subtitle: `Nến tín hiệu đóng ${vnTime(p.createdAt)} · ${p.kind === "market"
+        ? `vào MARKET ở giá hiện tại (Phát ${ev.touchNumber}/${this.o.eventKeyParams.maxTouches})`
+        : `LIMIT ở giá bạn đặt, sống tới ${vnTime(p.expiresAt)}`}`,
+      keyPrice: p.keyPrice,
+      otherKeys: keys,
+      box: {
+        low: ev.zoneLow,
+        high: ev.zoneHigh,
+        startTime: Math.max(ev.eventBarTime, view[0].openTime),
+        endTime: ev.triggerTime,
+        label: `🔥 ${ev.eventType} gốc`,
+      },
+      entry: p.entry,
+      stop: p.stop,
+      target: p.target,
+      partial: p.partial,
+      marks,
+      signalTime: ev.triggerTime,
       footer: this.footer(p),
     };
   }
@@ -776,31 +1055,36 @@ export class FxDreamLive {
     const lev = pickLeverage(risk / p.entry, this.o.maxLeverage);
     const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
     const partialR = this.o.params.partialAtR ?? 2;
-    const targetLabel = p.edited?.includes("tp")
-      ? "bạn đặt"
-      : p.branch === "vol-define-retest"
-        ? "thuận lực vol định hình"
-        : "key đối diện";
+    const tpLine = p.branch === "event-key"
+      ? `TP ${rr.toFixed(2)}R (${p.edited?.includes("tp") ? "bạn đặt" : "Fixed 3R"}) · giữ trọn mục tiêu, không chốt non`
+      : `TP ${rr.toFixed(2)}R (${p.edited?.includes("tp") ? "bạn đặt" : "key đối diện"})${p.partial ? ` · chốt ${partialPct}% ở ${partialR}R → SL dương` : ` · dưới ${partialR}R không chốt non`}`;
     return [
-      `Rủi ro $${riskUsd}${p.auto ? " (nửa — tự vào đêm)" : ""} · SL ${((risk / p.entry) * 100).toFixed(2)}% · ${lev}x (~$${fmt((qty * p.entry) / lev)}) · KL ~${qty}`,
-      `TP ${rr.toFixed(2)}R (${targetLabel})${p.partial ? ` · chốt ${partialPct}% ở ${partialR}R rồi dời BE` : ` · TP < ${partialR}R, không chốt phần`}`,
-      p.feel
-        ? formatFeelLine(p.feel, this.o.symbol, false)
-        : p.edited?.length
-          ? `Bạn đã sửa tay: ${p.edited.map((f) => f.toUpperCase()).join(", ")} (khác đề xuất của engine).`
-          : `Backtest ${this.o.symbol.toUpperCase()} chưa cho thấy lợi thế sau phí — bạn là bộ lọc cuối cùng.`,
+      `Rủi ro $${riskUsd}${p.auto ? " (nửa — tự vào ban đêm)" : ""} · SL ${((risk / p.entry) * 100).toFixed(2)}% · ${lev}x (~$${fmt((qty * p.entry) / lev)}) · ~${qty} ${this.o.symbol.replace(/usdt$/i, "").toUpperCase()}`,
+      `${tpLine}${p.edited?.length ? ` · ✏️ ${p.edited.map((f) => f.toUpperCase()).join(",")}` : ""}`,
+      p.copilot
+        ? formatCopilotFooterLine(p.copilot, p.dir)
+        : `Backtest ${this.o.symbol.toUpperCase()} chưa có lợi thế sau phí — bạn là bộ lọc cuối cùng.`,
     ];
   }
 
   private caption(p: FxProposal): string {
     const risk = Math.abs(p.entry - p.stop);
     const rr = Math.abs(p.target - p.entry) / risk;
+    const riskUsd = this.riskUsdFor(p);
+    const qty = this.o.venue ? this.o.venue.roundQty(this.o.symbol, riskUsd / risk) : Number((riskUsd / risk).toFixed(4));
+    const lev = pickLeverage(risk / p.entry, this.o.maxLeverage);
+    const asset = this.o.symbol.replace(/usdt$/i, "").toUpperCase();
+    const keyLine = p.eventMeta
+      ? `🔥 Tin ${p.eventMeta.type} (${vnTime(p.eventMeta.eventTime)}) · vùng gốc ${fmt(p.eventMeta.zoneLow)}–${fmt(p.eventMeta.zoneHigh)} · Phát ${p.eventMeta.touchNumber}/${this.o.eventKeyParams.maxTouches}`
+      : p.keyPrice != null
+        ? `Key ${fmt(p.keyPrice)}`
+        : "Không dùng key";
     return [
       `${p.dir === "long" ? "🟢 LONG" : "🔴 SHORT"} ${this.o.symbol.toUpperCase()} — ${BRANCH_LABEL[p.branch]}`,
-      p.keyPrice != null ? `${p.branch === "vol-define-retest" ? "Vùng bảo vệ" : "Key"} ${fmt(p.keyPrice)}` : "Không dùng key",
+      keyLine,
       `${p.kind === "market" ? "Vào (giá đóng)" : "LIMIT"} ${fmt(p.entry)} · SL ${fmt(p.stop)} · TP ${fmt(p.target)} (${rr.toFixed(2)}R)`,
-      `Rủi ro $${this.riskUsdFor(p)}${p.auto ? " (nửa, tự vào)" : ""} · nến ${vnTime(p.createdAt - M15)}`,
-      ...(p.feel ? [formatFeelLine(p.feel, this.o.symbol)] : []),
+      `Rủi ro $${riskUsd}${p.auto ? " (nửa, tự vào)" : ""} · ~${qty} ${asset} · ${lev}x · nến ${vnTime(p.createdAt - M15)}`,
+      ...(p.copilot ? formatCopilotCaptionLines(p.copilot, p.dir, this.getBias()) : []),
       ...(p.edited?.length ? [`✏️ Đã sửa tay: ${p.edited.map((f) => f.toUpperCase()).join(", ")}`] : []),
     ].join("\n");
   }
@@ -808,9 +1092,10 @@ export class FxDreamLive {
   // ── bấm nút ────────────────────────────────────────────────────────────
   /** Trả true nếu callback thuộc FX Dream (đã xử lý). */
   async handleCallback(cb: TelegramCallback): Promise<boolean> {
-    const m = /^fx:(y|n|e):(\w+)$/.exec(cb.data);
+    const m = /^fx:(y|n|e|c|b|k):(\w+)$/.exec(cb.data);
     if (!m || !this.owns(m[2])) return false;
     if (m[1] === "e") await this.startEdit(m[2], cb.id);
+    else if (m[1] === "c" || m[1] === "b" || m[1] === "k") await this.decideMgmt(m[2], m[1], cb.id);
     else await this.decide(m[2], m[1] === "y", cb.id);
     return true;
   }
@@ -926,7 +1211,11 @@ export class FxDreamLive {
     p.stop = stop;
     p.target = target;
     const partialAtR = this.o.params.partialAtR ?? 2;
-    p.partial = Math.abs(target - entry) > partialAtR * risk ? (long ? entry + partialAtR * risk : entry - partialAtR * risk) : null;
+    p.partial = p.branch === "event-key"
+      ? null
+      : Math.abs(target - entry) > partialAtR * risk
+        ? (long ? entry + partialAtR * risk : entry - partialAtR * risk)
+        : null;
     p.edited = [...fields];
     return null;
   }
@@ -951,6 +1240,11 @@ export class FxDreamLive {
       if (!approve) {
         p.status = "rejected";
         p.retryable = false;
+        this.recordShadow({
+          id: p.id, kind: "rejected", dir: p.dir, entry: p.entry, stop: p.stop, target: p.target,
+          openedAt: p.createdAt, alignedDaily: p.copilot?.alignedDaily ?? null, keyTouchCount: p.copilot?.keyTouchCount ?? null,
+          isNight: isNightVn(p.createdAt), actualR: null, shadowR: null, done: false, simFromBarTime: this.state.lastBarTime,
+        });
         this.save();
         await answer("Đã bỏ qua.");
         if (p.messageId) await editTelegramCaption(this.o.telegram, p.messageId, `${this.caption(p)}\n\n❌ Bạn đã bỏ qua.`);
@@ -1120,6 +1414,153 @@ export class FxDreamLive {
     return true;
   }
 
+  // ── quản trị chủ động (#37 / RBkUWzoStvg): cắt sớm đóng qua Key, nhây 6 nến, nhắc 22h30 ──
+  private async checkActiveManagement(bar: Candle, closeTime: number): Promise<void> {
+    const pos = this.state.position;
+    if (!pos) return;
+    const long = pos.dir === "long";
+    const risk = Math.abs(pos.entry - pos.stop);
+    if (!(risk > 0)) return;
+    const curR = (long ? bar.close - pos.entry : pos.entry - bar.close) / risk;
+    const psl = positiveStopPrice(pos.entry, pos.dir, this.o.positiveStopBufferFrac);
+
+    // 1) Đóng nến ngược qua Key khi chưa chốt phần 1 (RBkUWzoStvg: cắt -0.2R..-0.5R thay vì chịu đủ -1R).
+    if (!pos.partialDone && !pos.earlyCutAlerted && pos.keyPrice != null) {
+      const closedBeyondKey = long ? bar.close < pos.keyPrice : bar.close > pos.keyPrice;
+      if (closedBeyondKey && curR < 0 && curR > -0.9) {
+        pos.earlyCutAlerted = true;
+        await this.sendMgmtAsk(
+          "early-cut",
+          [
+            `⚠️ CẢNH BÁO CẮT SỚM (RBkUWzoStvg) · ${pos.dir.toUpperCase()} ${this.o.symbol.toUpperCase()}`,
+            `Nến M15 đóng ${fmt(bar.close)} — vượt ngược qua Key ${fmt(pos.keyPrice)} (${curR.toFixed(2)}R).`,
+            `Thay vì chờ dính Hard SL ${fmt(pos.stop)} (-1.0R), bạn có thể cắt sớm giữ đạn cho nhịp trap sau.`,
+          ].join("\n"),
+          null,
+          closeTime,
+        );
+        return;
+      }
+    }
+
+    // 2) Anti-Nhây (#37): sau 6 nến M15 (90p) chưa đi nổi +0.5R mà quay lại đóng âm.
+    if (!pos.partialDone && !pos.nhayAlerted && (pos.barsSinceOpen ?? 0) >= NHAY_BARS) {
+      if ((pos.maxFavorableR ?? 0) < 0.5 && curR < 0 && curR > -0.9) {
+        pos.nhayAlerted = true;
+        await this.sendMgmtAsk(
+          "nhay",
+          [
+            `⏳ CẢNH BÁO GIÁ NHÂY (#37) · ${pos.dir.toUpperCase()} ${this.o.symbol.toUpperCase()}`,
+            `Đã ${pos.barsSinceOpen} nến M15 chưa chạy quá +0.5R (MFE +${(pos.maxFavorableR ?? 0).toFixed(2)}R), hiện đóng ${fmt(bar.close)} (${curR.toFixed(2)}R).`,
+            `Theo #37: bẫy thật thường chạy ngay; nhây lâu coi chừng chưa đủ hàng.`,
+          ].join("\n"),
+          null,
+          closeTime,
+        );
+        return;
+      }
+    }
+
+    // 3) Nhắc 22:30 VN trước khi ngủ (RBkUWzoStvg): chỉ nhắc khi SL chưa vào vùng dương — KHÔNG tự đóng.
+    const parts = new Date(closeTime).toLocaleString("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+    });
+    const mTime = /^(\d{2}\/\d{2}\/\d{4}),?\s+(\d{2}):(\d{2})/.exec(parts);
+    if (mTime) {
+      const [, dateKey, hhStr, mmStr] = mTime;
+      const hh = Number(hhStr) % 24;
+      const mm = Number(mmStr);
+      const slNotPositive = long ? pos.slNow <= pos.entry : pos.slNow >= pos.entry;
+      if (hh === 22 && mm >= 30 && mm < 45 && pos.sleepAlertDate !== dateKey && slNotPositive) {
+        pos.sleepAlertDate = dateKey;
+        const canLockPos = long ? bar.close > psl : bar.close < psl;
+        await this.sendMgmtAsk(
+          "sleep",
+          [
+            `🌙 NHẮC 22:30 TRƯỚC KHI NGỦ · ${pos.dir.toUpperCase()} ${this.o.symbol.toUpperCase()}`,
+            `Vào ${fmt(pos.entry)} · giá hiện ${fmt(bar.close)} (${curR >= 0 ? "+" : ""}${curR.toFixed(2)}R) · SL đang ${fmt(pos.slNow)} (chưa dương).`,
+            canLockPos
+              ? `Có thể khoá SL dương ${fmt(psl)} (cộng phí) để ngủ ngon, hoặc giữ nguyên.`
+              : `Lệnh chưa đủ biên khoá SL dương — bạn chọn đóng trước khi ngủ hay giữ SL gốc.`,
+          ].join("\n"),
+          canLockPos ? psl : null,
+          closeTime,
+        );
+      }
+    }
+  }
+
+  private async sendMgmtAsk(kind: FxMgmtAsk["kind"], text: string, posSl: number | null, closeTime: number): Promise<void> {
+    const pos = this.state.position!;
+    const id = `${this.idPrefix}_mg${closeTime.toString(36)}`;
+    const buttons: InlineButton[] = [];
+    if (posSl != null) buttons.push({ text: `🔒 SL dương ${fmt(posSl)}`, data: `fx:b:${id}` });
+    buttons.push({ text: kind === "sleep" ? "✂️ Đóng lệnh" : "✂️ Cắt sớm", data: `fx:c:${id}` });
+    buttons.push({ text: "✅ Giữ SL gốc", data: `fx:k:${id}` });
+    const messageId = await sendTelegramButtons(this.o.telegram, text, buttons);
+    if (messageId == null) await sendTelegram(this.o.telegram, text, undefined);
+    pos.mgmtAsk = { id, kind, text, posSl, messageId };
+    this.save();
+  }
+
+  /** Xử lý nút quản trị chủ động: c = cắt sớm, b = dời SL dương, k = giữ SL gốc. */
+  decideMgmt(id: string, action: "c" | "b" | "k", callbackId?: string): Promise<void> {
+    return this.serial(async () => {
+      const answer = (text: string) => (callbackId ? answerTelegramCallback(this.o.telegram, callbackId, text) : sendTelegram(this.o.telegram, text, undefined));
+      const pos = this.state.position;
+      const ask = pos?.mgmtAsk;
+      if (!pos || !ask || ask.id !== id) return void (await answer("Cảnh báo này không còn hiệu lực."));
+      const done = async (line: string) => {
+        if (ask.messageId) await editTelegramText(this.o.telegram, ask.messageId, `${ask.text}\n\n${line}`);
+      };
+
+      if (action === "k") {
+        pos.mgmtAsk = null;
+        this.save();
+        await answer(`Giữ SL ${fmt(pos.slNow)}.`);
+        await done(`✅ Bạn chọn giữ SL gốc ${fmt(pos.slNow)}.`);
+        return;
+      }
+
+      if (action === "b") {
+        const venue = this.o.venue;
+        if (!venue || ask.posSl == null) return void (await answer("Không thể dời SL dương lúc này."));
+        const mark = (await venue.getPosition(this.o.symbol)).markPrice;
+        const okSide = pos.dir === "long" ? ask.posSl < mark : ask.posSl > mark;
+        if (!okSide) {
+          await answer(`Giá ${fmt(mark)} đã quay qua mức SL dương ${fmt(ask.posSl)}.`);
+          return;
+        }
+        await answer("Đang dời SL dương…");
+        const moved = await this.moveStop(ask.posSl);
+        pos.mgmtAsk = null;
+        this.save();
+        const line = moved ? `🔒 Đã khoá SL dương ${fmt(ask.posSl)} (cộng phí).` : "⚠️ Dời SL dương lỗi — kiểm tra sàn!";
+        await done(line);
+        return;
+      }
+
+      // action === "c": cắt sớm chủ động bằng marketClose
+      const venue = this.o.venue;
+      if (!venue) return void (await answer("Không có kết nối sàn."));
+      await answer("Đang cắt lệnh…");
+      try {
+        const vPos = await venue.getPosition(this.o.symbol);
+        const amt = Math.abs(vPos.positionAmt);
+        await venue.cancelAllAlgoOpenOrders(this.o.symbol);
+        await venue.cancelAllOpenOrders(this.o.symbol);
+        if (amt > 0) await venue.marketClose(this.o.symbol, closeSide(pos.dir), venue.roundQty(this.o.symbol, amt));
+        pos.mgmtAsk = null;
+        await done("✂️ Bạn đã cắt lệnh chủ động.");
+        await this.finishPosition("bạn cắt sớm chủ động");
+      } catch (err) {
+        const line = `⚠️ Cắt lệnh lỗi: ${errMsg(err)} — kiểm tra sàn!`;
+        await done(line);
+        await sendTelegram(this.o.telegram, line, undefined);
+      }
+    });
+  }
+
   // ── đặt lệnh ───────────────────────────────────────────────────────────
   /** Thực thi đề nghị đã được đồng ý (hoặc tự vào ban đêm). Trả một dòng kết quả cho caption. */
   private async execute(p: FxProposal, retrying = false): Promise<string> {
@@ -1173,6 +1614,7 @@ export class FxDreamLive {
         this.state.working = {
           proposalId: p.id, orderId: order.orderId, dir: p.dir, qty, edge: p.entry, stop: p.stop,
           target: p.target, partial: p.partial, expiresAt: p.expiresAt, placedAt: this.o.now(), riskUsd: qty * stopDist,
+          keyPrice: p.keyPrice,
         };
         this.closeOtherPending(p.id);
         this.save();
@@ -1205,8 +1647,8 @@ export class FxDreamLive {
     }
   }
 
-  /** Khớp xong: đặt SL (bắt buộc), TP, chốt 33%. Trả dòng kết quả. */
-  private async openPosition(p: Pick<FxProposal, "id" | "dir" | "stop" | "target" | "partial" | "branch">, qty: number, entry: number): Promise<string> {
+  /** Khớp xong: đặt SL (bắt buộc), TP, chốt một phần. Trả dòng kết quả. */
+  private async openPosition(p: Pick<FxProposal, "id" | "dir" | "stop" | "target" | "partial" | "branch" | "keyPrice">, qty: number, entry: number): Promise<string> {
     const venue = this.o.venue!;
     const sym = this.o.symbol;
     let slAlgoId: number;
@@ -1243,11 +1685,21 @@ export class FxDreamLive {
       }
     }
     const riskUsd = qty * Math.abs(entry - p.stop);
+    const recent8 = this.candles.slice(-8);
+    const structureRef = recent8.length
+      ? (p.dir === "long" ? Math.max(...recent8.map((c) => c.high)) : Math.min(...recent8.map((c) => c.low)))
+      : null;
     this.state.working = null;
     this.state.position = {
       proposalId: p.id, dir: p.dir, qty, entry, stop: p.stop, slNow: p.stop, target: p.target,
       partial: partialQty > 0 ? p.partial : null, partialQty, partialDone: false, slAlgoId,
       openedAt: this.o.now(), riskUsd, branch: p.branch,
+      keyPrice: p.keyPrice ?? null,
+      structureRef,
+      slDuongLocked: false,
+      openedBarTime: this.state.lastBarTime,
+      barsSinceOpen: 0,
+      maxFavorableR: 0,
     };
     this.save();
     this.journal({ event: "opened", proposal: p.id, branch: p.branch, dir: p.dir, qty, entry, stop: p.stop, target: p.target, riskUsd });
@@ -1261,7 +1713,10 @@ export class FxDreamLive {
     const venue = this.o.venue!;
     const order = await venue.getOrder(this.o.symbol, w.orderId);
     const p = this.state.proposals.find((x) => x.id === w.proposalId);
-    const base = { id: w.proposalId, dir: w.dir, stop: w.stop, target: w.target, partial: w.partial, branch: p?.branch ?? "key-lower-high" as const };
+    const base = {
+      id: w.proposalId, dir: w.dir, stop: w.stop, target: w.target, partial: w.partial,
+      branch: p?.branch ?? ("key-lower-high" as FxBranch), keyPrice: w.keyPrice ?? p?.keyPrice ?? null,
+    };
     if (order.status === "FILLED") {
       const msg = await this.openPosition(base, order.executedQty, order.avgPrice || w.edge);
       await sendTelegram(this.o.telegram, `📥 LIMIT ĐÃ KHỚP\n${msg}`, undefined);
@@ -1321,16 +1776,20 @@ export class FxDreamLive {
       await this.finishPosition();
       return;
     }
-    // Chốt một phần đã khớp (khối lượng giảm) → dời SL về giá vào.
+    // Chốt một phần đã khớp (khối lượng giảm) → dời SL Dương (#37: cộng bù phí 2 chiều + đệm nhỏ; nếu giá đã giật gần thì lùi về giá vào).
     if (!pos.partialDone && pos.partialQty > 0 && amt <= pos.qty - pos.partialQty * 0.99) {
       pos.partialDone = true;
       this.save();
-      const moved = await this.moveStop(pos.entry);
+      const rawPosSl = positiveStopPrice(pos.entry, pos.dir, this.o.positiveStopBufferFrac);
+      const posSl = this.o.venue!.roundPrice(this.o.symbol, rawPosSl);
+      const canPos = pos.dir === "long" ? venuePos.markPrice > posSl : venuePos.markPrice < posSl;
+      const targetSl = canPos ? posSl : pos.entry;
+      const moved = await this.moveStop(targetSl);
       const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
       const partialR = this.o.params.partialAtR ?? 2;
       await sendTelegram(
         this.o.telegram,
-        `💰 Đã chốt ${partialPct}% ở ${fmt(pos.partial!)} (+${partialR}R). ${moved ? `SL phần còn lại dời về giá vào ${fmt(pos.entry)}.` : "⚠️ Dời SL lỗi — kiểm tra sàn!"}`,
+        `💰 Đã chốt ${partialPct}% ở ${fmt(pos.partial!)} (+${partialR}R). ${moved ? `SL phần còn lại dời về ${targetSl !== pos.entry ? "SL dương" : "giá vào"} ${fmt(targetSl)}.` : "⚠️ Dời SL lỗi — kiểm tra sàn!"}`,
         undefined,
       );
       return;
@@ -1406,28 +1865,54 @@ export class FxDreamLive {
       console.error("[FX Dream] đọc fill lỗi:", errMsg(err));
     }
     const grossR = pnl != null ? pnl / pos.riskUsd : null;
-    const reason = exitPrice == null
-      ? "đã đóng"
-      : Math.abs(exitPrice - pos.target) < Math.abs(exitPrice - pos.slNow)
-        ? "chạm TP"
-        : pos.partialDone && pos.slNow === pos.entry
-          ? `SL về giá vào sau khi chốt ${Math.round((this.o.params.partialFraction ?? 0.5) * 100)}%`
-          : pos.partialDone
-            ? `Trailing SL sau khi chốt ${Math.round((this.o.params.partialFraction ?? 0.5) * 100)}%`
-            : "chạm SL";
+    const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
+    const posSl = this.o.venue!.roundPrice(this.o.symbol, positiveStopPrice(pos.entry, pos.dir, this.o.positiveStopBufferFrac));
+    const isAtBeOrPos = pos.partialDone && (pos.slNow === pos.entry || pos.slNow === posSl);
+    const reason = note === "bạn cắt sớm chủ động"
+      ? "bạn cắt sớm chủ động"
+      : exitPrice == null
+        ? "đã đóng"
+        : Math.abs(exitPrice - pos.target) < Math.abs(exitPrice - pos.slNow)
+          ? "chạm TP"
+          : isAtBeOrPos
+            ? `${pos.slNow !== pos.entry ? "SL dương" : "SL về giá vào"} sau khi chốt ${partialPct}%`
+            : pos.partialDone
+              ? `Trailing SL sau khi chốt ${partialPct}%`
+              : "chạm SL";
+    if (pos.mgmtAsk?.messageId) {
+      await editTelegramText(this.o.telegram, pos.mgmtAsk.messageId, `${pos.mgmtAsk.text}\n\n🏁 Vị thế đã đóng.`);
+    }
     if (pos.trailAsk) {
       if (this.state.editingId === pos.trailAsk.id) this.state.editingId = null;
       if (pos.trailAsk.messageId) {
         await editTelegramText(this.o.telegram, pos.trailAsk.messageId, `${this.trailText(pos, pos.trailAsk)}\n\n🏁 Vị thế đã đóng — không dời nữa.`);
       }
     }
+    const origProp = this.state.proposals.find((x) => x.id === pos.proposalId);
+    const isEarlyCut = note === "bạn cắt sớm chủ động";
+    this.recordShadow({
+      id: pos.proposalId,
+      kind: isEarlyCut ? "early-cut" : origProp?.auto ? "auto-night" : "approved",
+      dir: pos.dir,
+      entry: pos.entry,
+      stop: pos.stop,
+      target: pos.target,
+      openedAt: pos.openedAt,
+      alignedDaily: origProp?.copilot?.alignedDaily ?? null,
+      keyTouchCount: origProp?.copilot?.keyTouchCount ?? null,
+      isNight: origProp ? isNightVn(origProp.createdAt) : false,
+      actualR: grossR,
+      shadowR: isEarlyCut ? null : grossR,
+      done: !isEarlyCut,
+      simFromBarTime: this.state.lastBarTime,
+    });
     this.state.position = null;
     this.save();
     this.journal({ event: "closed", proposal: pos.proposalId, pnl, fee, grossR, exitPrice, reason, note });
     await sendTelegram(
       this.o.telegram,
       [
-        `${grossR != null && grossR > 0 ? "🏁✅" : "🏁"} ĐÃ ĐÓNG ${pos.dir === "long" ? "LONG" : "SHORT"} ${sym.toUpperCase()} — ${reason}${note ? ` (${note})` : ""}`,
+        `${grossR != null && grossR > 0 ? "🏁✅" : "🏁"} ĐÃ ĐÓNG ${pos.dir === "long" ? "LONG" : "SHORT"} ${sym.toUpperCase()} — ${reason}${note && note !== reason ? ` (${note})` : ""}`,
         `Vào ${fmt(pos.entry)}${exitPrice != null ? ` → ra ${fmt(exitPrice)}` : ""}`,
         grossR != null
           ? `R thuần ${grossR >= 0 ? "+" : ""}${grossR.toFixed(2)}R ($${pnl!.toFixed(2)}) · phí $${fee.toFixed(2)} · sau phí $${(pnl! - fee).toFixed(2)}`
@@ -1454,6 +1939,11 @@ export class FxDreamLive {
       }
       if (p.status !== "pending" || now <= p.expiresAt) continue;
       p.status = "expired";
+      this.recordShadow({
+        id: p.id, kind: "expired", dir: p.dir, entry: p.entry, stop: p.stop, target: p.target,
+        openedAt: p.createdAt, alignedDaily: p.copilot?.alignedDaily ?? null, keyTouchCount: p.copilot?.keyTouchCount ?? null,
+        isNight: isNightVn(p.createdAt), actualR: null, shadowR: null, done: false, simFromBarTime: this.state.lastBarTime,
+      });
       this.save();
       if (p.messageId) await editTelegramCaption(this.o.telegram, p.messageId, `${this.caption(p)}\n\n⌛ Hết hạn — bạn chưa trả lời, không vào.`);
     }
@@ -1492,13 +1982,20 @@ export class FxDreamLive {
   // ── báo cáo ────────────────────────────────────────────────────────────
   statusText(): string {
     const st = this.state;
-    const lines = [`🎯 FX Dream · ${this.o.symbol.toUpperCase()} · rủi ro $${this.o.riskUsd}/lệnh, tự vào ban đêm $${this.o.riskUsd / 2}`];
+    const bias = this.getBias();
+    const biasStr = bias === "both" ? "cả 2 chiều" : bias === "off" ? "TẮT" : `CHỈ ${bias.toUpperCase()}`;
+    const nightStr = this.getNightStrict() ? "STRICT (thuận Daily & Phát 1–2)" : "ALL";
+    const slStr = this.getAutoSlDuongLl1() ? "BẬT" : "TẮT";
+    const lines = [
+      `🎯 FX Dream · ${this.o.symbol.toUpperCase()} · rủi ro $${this.o.riskUsd}/lệnh, tự vào đêm $${this.o.riskUsd / 2}`,
+      `🧭 /bias ${biasStr} · 🌙 /night ${nightStr} · 🔒 /slduong LL1: ${slStr}`,
+    ];
     lines.push(this.blocked ? `⛔ KHOÁ: ${this.blocked}` : this.canTrade() ? "Giao dịch thật: BẬT" : "ALERT-ONLY (chưa bật giao dịch thật)");
     lines.push(`Nến cuối đã xét: ${st.lastBarTime ? vnTime(st.lastBarTime) : "—"}`);
     if (st.position) {
       const p = st.position;
       const partialPct = Math.round((this.o.params.partialFraction ?? 0.5) * 100);
-      lines.push(`Vị thế: ${p.dir.toUpperCase()} ${p.qty} @ ${fmt(p.entry)} · SL ${fmt(p.slNow)} · TP ${fmt(p.target)}${p.partialDone ? ` · đã chốt ${partialPct}%` : ""}`);
+      lines.push(`Vị thế: ${p.dir.toUpperCase()} ${p.qty} @ ${fmt(p.entry)} · SL ${fmt(p.slNow)} · TP ${fmt(p.target)}${p.partialDone ? ` · đã chốt ${partialPct}%` : ""}${p.slDuongLocked ? " · đã khoá SL dương" : ""}`);
       if (p.trailAsk) lines.push(`Chờ bạn duyệt dời SL → ${fmt(p.trailAsk.price)} (tự dời lúc ${vnTime(p.trailAsk.expiresAt)})`);
     } else if (st.working) {
       lines.push(`Lệnh chờ: ${st.working.dir.toUpperCase()} ${st.working.qty} @ ${fmt(st.working.edge)} · hết hạn ${vnTime(st.working.expiresAt)}`);
@@ -1507,6 +2004,84 @@ export class FxDreamLive {
     }
     const pending = st.proposals.filter((p) => p.status === "pending");
     if (pending.length) lines.push(`Đang chờ bạn duyệt: ${pending.length}`);
+    if (this.activeEventKeys.length) {
+      lines.push(`🔥 Event Key đang canh: ${this.activeEventKeys.map((ek) => `${ek.eventType} ${ek.dir.toUpperCase()} (${fmt(ek.zoneLow)}–${fmt(ek.zoneHigh)}, ${ek.touches}/${this.o.eventKeyParams.maxTouches})`).join(" · ")}`);
+    }
+    return lines.join("\n");
+  }
+
+  /** Danh sách vùng Event Key (FOMC/CPI/NFP) đang được theo dõi trên mã này (cho lệnh /events). */
+  eventsText(): string {
+    const sym = this.o.symbol.toUpperCase();
+    if (!this.o.enableEventKeyBranch) return `• ${sym}: nhánh Event Key đang TẮT.`;
+    if (!this.activeEventKeys.length) return `• ${sym}: chưa có Event Key nào đang canh.`;
+    return this.activeEventKeys.map((ek) =>
+      `• ${sym} ${ek.dir === "long" ? "🟢 LONG" : "🔴 SHORT"} 🔥 ${ek.eventType} (${vnTime(ek.eventTime)})\n  vùng gốc ${fmt(ek.zoneLow)}–${fmt(ek.zoneHigh)} · ${ek.departed ? "đã rời vùng, đang chờ retest" : "chưa rời đủ 0.8 ATR"} · chạm ${ek.touches}/${this.o.eventKeyParams.maxTouches} · HSD ${vnTime(ek.expiresAt)}`
+    ).join("\n");
+  }
+
+  /** Báo cáo Shadow Outcome (/stats): đo trực tiếp hiệu quả mắt duyệt ✅ vs ❌, tự vào đêm & cắt sớm. */
+  statsText(): string {
+    const all = this.state.shadows ?? [];
+    const sym = this.o.symbol.toUpperCase();
+    if (!all.length) return `📊 /stats ${sym}: chưa có dữ liệu đối chứng (bot sẽ tự ghi từ các lệnh duyệt / bỏ qua / cắt sớm tới).`;
+    const fmtGroup = (label: string, items: FxShadow[], useActual: boolean): string => {
+      const vals = items.map((x) => (useActual ? x.actualR : x.shadowR)).filter((v): v is number => v != null);
+      if (!vals.length) return `• ${label}: 0 lệnh xong (${items.length} đang chạy)`;
+      const wins = vals.filter((v) => v > 0).length;
+      const tot = vals.reduce((a, b) => a + b, 0);
+      const avg = tot / vals.length;
+      return `• ${label}: ${vals.length}L | WR ${Math.round((100 * wins) / vals.length)}% | ${tot >= 0 ? "+" : ""}${tot.toFixed(2)}R (${avg >= 0 ? "+" : ""}${avg.toFixed(2)}R/L)`;
+    };
+
+    const approved = all.filter((s) => s.kind === "approved");
+    const autoNight = all.filter((s) => s.kind === "auto-night");
+    const rejected = all.filter((s) => s.kind === "rejected");
+    const expired = all.filter((s) => s.kind === "expired");
+    const biasSkip = all.filter((s) => s.kind === "bias-skip");
+    const earlyCut = all.filter((s) => s.kind === "early-cut");
+
+    const lines = [
+      `📊 SHADOW STATS · ${sym} (${all.length} bản ghi, ${all.filter((s) => !s.done).length} đang theo dõi)`,
+      fmtGroup("✅ Bạn duyệt", approved, true),
+      fmtGroup("❌ Bạn bỏ qua (Shadow)", rejected, false),
+      fmtGroup("🌙 Tự vào ban đêm", autoNight, true),
+    ];
+    if (expired.length) lines.push(fmtGroup("⌛ Quá hạn không bấm (Shadow)", expired, false));
+    if (biasSkip.length) lines.push(fmtGroup("🧭 Lọc /bias (Shadow)", biasSkip, false));
+
+    // Đo độ lệch mắt duyệt (✅ − ❌)
+    const appR = approved.map((x) => x.actualR).filter((v): v is number => v != null);
+    const rejR = rejected.map((x) => x.shadowR).filter((v): v is number => v != null);
+    if (appR.length && rejR.length) {
+      const diff = (appR.reduce((a, b) => a + b, 0) / appR.length) - (rejR.reduce((a, b) => a + b, 0) / rejR.length);
+      lines.push(`🎯 Độ lệch mắt duyệt (✅ − ❌): ${diff >= 0 ? "+" : ""}${diff.toFixed(2)}R/lệnh`);
+    }
+
+    // Đo số R tiết kiệm được từ cắt sớm
+    const cutDone = earlyCut.filter((x) => x.done && x.actualR != null && x.shadowR != null);
+    if (cutDone.length) {
+      const act = cutDone.reduce((a, b) => a + b.actualR!, 0);
+      const shd = cutDone.reduce((a, b) => a + b.shadowR!, 0);
+      const saved = act - shd;
+      lines.push(`✂️ Cắt sớm (${cutDone.length}L): thực ${act >= 0 ? "+" : ""}${act.toFixed(2)}R vs gồng ${shd >= 0 ? "+" : ""}${shd.toFixed(2)}R → ${saved >= 0 ? "TIẾT KIỆM +" : "MẤT "}${Math.abs(saved).toFixed(2)}R`);
+    }
+
+    // Phân tầng nhanh theo bối cảnh (trên toàn bộ bản ghi đã chốt)
+    const doneAll = all.filter((s) => s.done && (s.actualR ?? s.shadowR) != null);
+    const rOf = (s: FxShadow) => (s.actualR ?? s.shadowR)!;
+    const fmtCtx = (lbl: string, xs: FxShadow[]) => {
+      if (!xs.length) return null;
+      const tot = xs.reduce((a, b) => a + rOf(b), 0);
+      return `${lbl}: ${xs.length}L (${tot >= 0 ? "+" : ""}${tot.toFixed(1)}R)`;
+    };
+    const ctxParts = [
+      fmtCtx("Thuận D1", doneAll.filter((s) => s.alignedDaily === true)),
+      fmtCtx("Ngược D1", doneAll.filter((s) => s.alignedDaily === false)),
+      fmtCtx("Phát 1–2", doneAll.filter((s) => s.keyTouchCount != null && s.keyTouchCount <= 2)),
+      fmtCtx("Nhai ≥3", doneAll.filter((s) => s.keyTouchCount != null && s.keyTouchCount >= 3)),
+    ].filter(Boolean);
+    if (ctxParts.length) lines.push(`🧭 Bối cảnh: ${ctxParts.join(" · ")}`);
     return lines.join("\n");
   }
 }

@@ -178,7 +178,7 @@ function reportDataset(title: string, symbol: string, candles: Candle[], splitTi
       const idx = timeToIdx.get(t.entryTime);
       if (idx == null || idx < 60) continue;
       // Dùng đúng nến đóng trước khi khớp (`idx - 1`) để 100% zero-lookahead
-      const tags = evaluateFeelContextAt(candles.slice(Math.max(0, idx - 600), idx), Math.min(idx - 1, 599), t.direction);
+      const tags = evaluateFeelContextAt(candles.slice(Math.max(0, idx - 600), idx), Math.min(idx - 1, 599), t.dir);
       taggedKv.push({ grossR: t.grossR, netR: t.netR, branch: t.branch, entryTime: t.entryTime, tags });
     }
     console.log(`\n▸ KIỂM CHỨNG NHÃN CẢM GIÁC TRÊN CHÍNH LỆNH CỦA BOT HIỆN TẠI (key-volume.ts, ${taggedKv.length} lệnh):`);
