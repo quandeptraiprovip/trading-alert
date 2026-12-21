@@ -1042,6 +1042,48 @@ async function testEventKeyNightAutoAndBiasRespect(): Promise<void> {
   assert.ok(fx2.snapshot().shadows?.some((s) => s.kind === "bias-skip"), "phải ghi Shadow bias-skip");
 }
 
+/** Khi bot kia đang giữ lệnh trên cùng mã: vẫn gửi đề nghị lên duyệt tay (không tự vào kể cả ban đêm), đóng lệnh cũ xong bấm ✅ là vào được ngay. */
+async function testBusyStillSendsManualApproval(): Promise<void> {
+  const { candles, eventBarIdx, triggerIdx } = eventKeyFixture(Date.UTC(2026, 2, 10, 9, 0)); // 04:30 VN (ban đêm)
+  assert.equal(isNightVn(candles[triggerIdx].openTime + M15), true);
+  const extraEvents = [{ time: candles[eventBarIdx].openTime, type: "FOMC" as const }];
+  const noStdParams = { ...PARAMS, enableLowerHighBranch: false };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-busy-ask-"));
+  const venue = new FakeVenue();
+  let peerOpen = true;
+  let idx = triggerIdx - 1;
+  let clock = candles[idx].openTime + M15 + 5000;
+  venue.cur = candles[idx];
+  const fx = new FxDreamLive({
+    symbol: "btcusdt", venue, telegram: { enabled: false, botToken: "", chatId: "" }, riskUsd: 5, maxLeverage: 20,
+    dataDir: dir, isTradingReady: () => true, params: noStdParams, now: () => clock,
+    enableEventKeyBranch: true, extraEvents,
+    peerHolding: () => (peerOpen ? "bot Trend C7 đang giữ vị thế" : null),
+    fetchClosed: async (n) => candles.slice(Math.max(0, idx + 1 - n), idx + 1),
+  });
+  await fx.start();
+  idx = triggerIdx;
+  venue.step(candles[idx]);
+  clock = candles[idx].openTime + M15 + 5000;
+  await fx.tick();
+
+  const p = fx.snapshot().proposals[0];
+  assert.ok(p, "đang có lệnh ở bot kia vẫn phải gửi đề nghị mới");
+  assert.equal(p.status, "pending", "phải ở trạng thái pending có nút duyệt tay");
+  assert.equal(p.auto, false, "đang có lệnh ở bot kia không được tự vào ban đêm");
+
+  // Bấm ✅ khi lệnh cũ vẫn chưa đóng -> giữ pending, không vào đè!
+  await fx.decide(p.id, true);
+  assert.equal(fx.snapshot().proposals[0].status, "pending", "chưa đóng lệnh cũ thì giữ nguyên đề nghị pending");
+  assert.equal(venue.pos, 0);
+
+  // Đóng lệnh cũ xong bấm ✅ lại -> vào lệnh mới ngay!
+  peerOpen = false;
+  await fx.decide(p.id, true);
+  assert.equal(fx.snapshot().proposals[0].status, "approved", "đóng lệnh cũ xong bấm ✅ phải vào lệnh thành công");
+  assert.ok(fx.snapshot().position, "phải mở vị thế mới sau khi lệnh cũ đã đóng");
+}
+
 function testImageRenders(): void {
   const candles = fixture(DAY, TAIL).slice(-96);
   const svg = buildProposalSvg({
@@ -1103,6 +1145,7 @@ function testImageRenders(): void {
   testEventKeyCalendarAndDetector();
   await testEventKeyLiveFixed3RAndNoEarlyLl1();
   await testEventKeyNightAutoAndBiasRespect();
+  await testBusyStillSendsManualApproval();
   testImageRenders();
   console.log("FX Dream live tests: OK");
 })().catch((err) => {

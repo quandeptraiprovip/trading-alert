@@ -17,7 +17,7 @@
  * Env:
  *   TREND_PRESET (c7 | h1 | h4 — mặc định c7)
  *   H4_TREND_SYMBOLS (mặc định btcusdt,xauusdt)
- *   H4_TREND_RISK_USD (mặc định FXDREAM_RISK_USD hoặc 10)
+ *   H4_TREND_RISK_USD (mặc định FXDREAM_RISK_USD hoặc 5)
  *   H4_TELEGRAM_BOT_TOKEN / H4_TELEGRAM_CHAT_ID (fallback sang TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)
  *   TRADING_ENABLED, BINANCE_API_KEY/SECRET, BINANCE_TESTNET, TRADING_DATA_DIR
  */
@@ -80,9 +80,9 @@ const telegram = loadH4TelegramConfig();
 const TRADING_ENABLED = (process.env.TRADING_ENABLED ?? "false").toLowerCase() === "true";
 const TESTNET = (process.env.BINANCE_TESTNET ?? "true").toLowerCase() !== "false";
 const RISK_USD = (() => {
-  const raw = process.env.H4_TREND_RISK_USD ?? process.env.FXDREAM_RISK_USD ?? "10";
+  const raw = process.env.H4_TREND_RISK_USD ?? process.env.FXDREAM_RISK_USD ?? "5";
   const n = parseFloat(raw);
-  return Number.isFinite(n) && n > 0 ? n : 10;
+  return Number.isFinite(n) && n > 0 ? n : 5;
 })();
 const MAX_LEVERAGE = 20;
 const execCfg = loadExecConfig();
@@ -237,8 +237,19 @@ function startLoops(): void {
 async function main(): Promise<void> {
   console.log(`📈 ${PRESET_TITLE} · ${symbolsLabel} · ${engineLine()}`);
   if (trader && binance) {
-    try {
-      const pf = await trader.preflight(SYMBOLS);
+    let lastErr: unknown;
+    let pf: Awaited<ReturnType<LiveTrader["preflight"]>> | null = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        pf = await trader.preflight(SYMBOLS);
+        break;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[Trend Trade] preflight lần ${attempt}/3 lỗi (${err instanceof Error ? err.message : String(err)}) — thử lại…`);
+        if (attempt < 3) await new Promise((r) => setTimeout(r, 2_000));
+      }
+    }
+    if (pf) {
       for (const w of pf.warnings) console.warn(`[Trend Preflight] ⚠️ ${w}`);
       if (!pf.ok) {
         await sendTelegram(telegram, `❌ *${escapeMarkdown(PRESET_TITLE)} không bật được giao dịch*\n${pf.errors.map((e) => "• " + escapeMarkdown(e)).join("\n")}\nBot chạy ALERT-ONLY.`);
@@ -247,8 +258,8 @@ async function main(): Promise<void> {
         setInterval(() => void trader.syncTime().catch(() => {}), 30 * 60_000);
         console.log(`[Trend Trade] ✅ THỰC THI BẬT (${TESTNET ? "TESTNET" : "MAINNET"}) · equity $${pf.equity.toFixed(2)}`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+    } else {
+      const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
       console.error("[Trend Trade] preflight lỗi — ALERT-ONLY:", msg);
       await sendTelegram(telegram, `❌ *${escapeMarkdown(PRESET_TITLE)} lỗi kết nối Binance* — ${escapeMarkdown(msg)}\nBot chạy ALERT-ONLY.`);
     }

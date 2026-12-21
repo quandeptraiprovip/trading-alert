@@ -282,6 +282,10 @@ export interface FxDreamLiveOptions {
   eventKeyParams?: EventKeyParams;
   /** Sự kiện FOMC/CPI/NFP bổ sung (dùng cho test hoặc bổ sung thủ công). */
   extraEvents?: MegaEvent[];
+  /** Kiểm tra bot chạy chung tài khoản (vd Trend C7) có đang giữ vị thế/lệnh trên cùng mã không. */
+  peerHolding?: () => string | null;
+  /** Đồng bộ lại trạng thái bot chạy chung với sàn trước khi thực thi (vd sau khi bạn tự đóng lệnh cũ). */
+  syncPeer?: () => Promise<void>;
 }
 
 const M15 = TF_MS["15m"];
@@ -440,6 +444,8 @@ export class FxDreamLive {
       enableEventKeyBranch: opts.enableEventKeyBranch ?? true,
       eventKeyParams: opts.eventKeyParams ?? EVENT_KEY_CONFIG,
       extraEvents: opts.extraEvents ?? [],
+      peerHolding: opts.peerHolding ?? (() => null),
+      syncPeer: opts.syncPeer ?? (async () => {}),
     };
     this.idPrefix = opts.symbol.toLowerCase().replace(/usdt$/, "");
     this.stateFile = path.join(opts.dataDir, `${this.o.stateName}-state.json`);
@@ -625,6 +631,16 @@ export class FxDreamLive {
     if (this.o.venue && this.o.isTradingReady()) await this.serial(() => this.reconcile());
   }
 
+  /** Đồng bộ nhanh vị thế/lệnh chờ với sàn — dùng cho bot chạy chung gọi trước khi mở lệnh mới. */
+  syncFromExchange(): Promise<void> {
+    return this.serial(async () => {
+      if (!this.o.venue || !this.o.isTradingReady()) return;
+      if (this.state.working) await this.manageWorking();
+      if (this.state.position) await this.managePosition();
+      if (this.blocked) await this.reconcile();
+    });
+  }
+
   /** Đối soát state ↔ sàn. Gọi lúc khởi động và mỗi khi đang bị khoá. */
   private async reconcile(): Promise<void> {
     const venue = this.o.venue!;
@@ -644,10 +660,18 @@ export class FxDreamLive {
       return;
     }
     if (amt !== 0 && !st.working) {
+      if (this.o.peerHolding()) {
+        this.blocked = null;
+        return;
+      }
       this.blocked = `Sàn đang có vị thế ${sym.toUpperCase()} ${amt > 0 ? "LONG" : "SHORT"} ${Math.abs(amt)} mà bot FX Dream không mở. Đóng tay trên Binance (hoặc gõ /status sau khi đóng).`;
       return;
     }
     if (!st.working) {
+      if (this.o.peerHolding()) {
+        this.blocked = null;
+        return;
+      }
       const [orders, algos] = await Promise.all([venue.getOpenOrders(sym), venue.getOpenAlgoOrders(sym)]);
       if (orders.length + algos.length > 0) {
         this.blocked = `Sàn còn ${orders.length + algos.length} lệnh chờ/SL/TP ${sym.toUpperCase()} không phải của FX Dream (vd SL Turtle cũ). Huỷ tay trên Binance — một SL closePosition lạ sẽ đóng luôn lệnh FX Dream.`;
@@ -879,7 +903,10 @@ export class FxDreamLive {
 
     const bias = this.getBias();
     const biasBlocked = bias === "off" || (bias !== "both" && bias !== proposal.dir);
-    const busy = this.state.position ? "đang có vị thế" : this.state.working ? "đang có lệnh chờ" : null;
+    const peerBusy = this.o.peerHolding();
+    const busy = this.state.position ? "đang có vị thế" : this.state.working ? "đang có lệnh chờ" : peerBusy;
+    // Đang có lệnh trên cùng mã → KHÔNG tự vào ban đêm, vẫn đưa lên duyệt tay để bạn xem xét.
+    if (busy) proposal.auto = false;
     const keys = run.levels.filter((k) => isKeyVolumeLevelActive(k, closeTime)).map((k) => k.price);
     this.visuals.set(proposal.id, evSig ? { bars, keys, eventSignal: evSig } : { bars, keys, plan: best!.plan });
     for (const id of [...this.visuals.keys()].slice(0, -20)) this.visuals.delete(id);
@@ -904,16 +931,14 @@ export class FxDreamLive {
       return;
     }
 
-    if (busy || !this.canTrade()) {
+    if (!this.canTrade()) {
       proposal.status = "skipped";
-      proposal.note = busy ?? (this.blocked ? "bot đang khoá" : "chưa bật giao dịch thật");
+      proposal.note = this.blocked ? "bot đang khoá" : "chưa bật giao dịch thật";
       this.state.proposals.push(proposal);
       this.save();
-      const why = busy
-        ? `⏸ Không hỏi: ${busy} (một lệnh mỗi lúc).`
-        : this.blocked
-          ? `⛔ Bot đang KHOÁ: ${this.blocked}`
-          : "ℹ️ ALERT-ONLY: bot chưa bật giao dịch thật, chỉ báo.";
+      const why = this.blocked
+        ? `⛔ Bot đang KHOÁ: ${this.blocked}`
+        : "ℹ️ ALERT-ONLY: bot chưa bật giao dịch thật, chỉ báo.";
       const caption = `${this.caption(proposal)}\n\n${why}`;
       if (png) await sendTelegramPhoto(this.o.telegram, png, caption);
       else await sendTelegram(this.o.telegram, caption, undefined);
@@ -922,6 +947,14 @@ export class FxDreamLive {
 
     this.state.proposals.push(proposal);
     this.save();
+    if (busy) {
+      await this.sendAsk(
+        proposal,
+        png,
+        `⚠️ Đang có lệnh (${busy}) — vẫn gửi để bạn xem xét (không tự vào). Đóng/huỷ lệnh cũ trên sàn trước rồi bấm ✅ nếu muốn vào.\n`,
+      );
+      return;
+    }
     if (proposal.auto) {
       const result = await this.execute(proposal);
       const caption = `${this.caption(proposal)}\n\n🌙 00:00–06:00 — TỰ VÀO, không hỏi.\n${result}`;
@@ -1250,6 +1283,23 @@ export class FxDreamLive {
         if (p.messageId) await editTelegramCaption(this.o.telegram, p.messageId, `${this.caption(p)}\n\n❌ Bạn đã bỏ qua.`);
         return;
       }
+      // Đồng bộ lại cả chính bot lẫn bot chạy chung (phòng trường hợp bạn vừa đóng lệnh cũ trên sàn rồi bấm ✅ ngay).
+      if (this.o.venue && this.o.isTradingReady()) {
+        if (this.state.working) await this.manageWorking();
+        if (this.state.position) await this.managePosition();
+      }
+      await this.o.syncPeer();
+      const stillBusy = this.state.position
+        ? "đang có vị thế mở"
+        : this.state.working
+          ? "đang có lệnh chờ LIMIT"
+          : this.o.peerHolding();
+      if (stillBusy) {
+        const msg = `⚠️ Chưa vào vì ${stillBusy} trên ${this.o.symbol.toUpperCase()}. Đóng/huỷ lệnh cũ trước rồi bấm ✅ lại.`;
+        await answer(msg);
+        if (callbackId) await sendTelegram(this.o.telegram, msg, undefined);
+        return;
+      }
       await answer(retrying ? "Đang thử lại…" : "Đang đặt lệnh…");
       const result = await this.execute(p, retrying);
       if (p.messageId) await editTelegramCaption(this.o.telegram, p.messageId, `${this.caption(p)}\n\n${result}`, this.retryButtons(p));
@@ -1573,6 +1623,8 @@ export class FxDreamLive {
       return `⚠️ Không vào: ${why}`;
     };
     if (!this.canTrade()) return fail(this.blocked ?? "giao dịch thật chưa sẵn sàng");
+    const peerBusy = this.o.peerHolding();
+    if (peerBusy) return fail(peerBusy);
     if (this.state.position || this.state.working) return fail("đang có lệnh khác");
     const venue = this.o.venue!;
     const sym = this.o.symbol;
@@ -2000,7 +2052,8 @@ export class FxDreamLive {
     } else if (st.working) {
       lines.push(`Lệnh chờ: ${st.working.dir.toUpperCase()} ${st.working.qty} @ ${fmt(st.working.edge)} · hết hạn ${vnTime(st.working.expiresAt)}`);
     } else {
-      lines.push("Không có vị thế / lệnh chờ.");
+      const peerBusy = this.o.peerHolding();
+      lines.push(peerBusy ? `⏸ Tạm nhường slot: ${peerBusy}.` : "Không có vị thế / lệnh chờ.");
     }
     const pending = st.proposals.filter((p) => p.status === "pending");
     if (pending.length) lines.push(`Đang chờ bạn duyệt: ${pending.length}`);

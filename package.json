@@ -6,6 +6,7 @@
     "start": "TRADING_ENABLED=false next start",
     "dev": "TRADING_ENABLED=false next dev",
     "bot": "ts-node fxdream-bot.ts",
+    "bot:dual": "ts-node --transpile-only dual-bot.ts",
     "bot:h1": "TREND_PRESET=h1 ts-node h4-trend-bot.ts",
     "bot:c7": "TREND_PRESET=c7 ts-node h4-trend-bot.ts",
     "bot:h4": "TREND_PRESET=h4 ts-node h4-trend-bot.ts",

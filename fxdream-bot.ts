@@ -36,7 +36,8 @@ const COMMAND_POLL_MS = 3_000;
 const DATA_STALE_MS = 6 * 60_000;
 
 const telegram = loadTelegramConfig();
-const TRADING_ENABLED = (process.env.TRADING_ENABLED ?? "false").toLowerCase() === "true";
+const TRADING_ENABLED = (process.env.FXDREAM_TRADING_ENABLED ?? process.env.TRADING_ENABLED ?? "false").toLowerCase() === "true";
+const POLL_COMMANDS = (process.env.FXDREAM_POLL_COMMANDS ?? "true").toLowerCase() !== "false";
 const TESTNET = (process.env.BINANCE_TESTNET ?? "true").toLowerCase() !== "false";
 const RISK_USD = (() => {
   const n = parseFloat(process.env.FXDREAM_RISK_USD ?? "5");
@@ -304,8 +305,9 @@ async function main(): Promise<void> {
   }
 
   for (const fx of fxs) await fx.start();
-  await sendTelegram(telegram, `🎯 *FX Dream bot đã chạy* · ${escapeMarkdown(symbolsLabel)}\n${escapeMarkdown(engineLine())}\nSMC/Turtle/Fast/MEXC: TẮT (không nạp)\nMỗi mã tối đa một lệnh. 00:00–06:00 tự vào lệnh với NỬA rủi ro, còn lại hỏi ý trước.\n\n${await healthText()}`);
-  startCommandListener();
+  await sendTelegram(telegram, `🎯 *FX Dream bot đã chạy* · ${escapeMarkdown(symbolsLabel)}\n${escapeMarkdown(engineLine())}\nSMC/Turtle/Fast/MEXC: TẮT (không nạp)\n${TRADING_ENABLED ? "Mỗi mã tối đa một lệnh. 00:00–06:00 tự vào lệnh với NỬA rủi ro, còn lại hỏi ý trước." : "Chế độ CHỈ THÔNG BÁO ẢNH (alert-only, không vào lệnh sàn)."}${POLL_COMMANDS ? "" : "\n(Đã tắt nhận lệnh Telegram để nhường nút duyệt cho bot Trend C7.)"}\n\n${await healthText()}`);
+  if (POLL_COMMANDS) startCommandListener();
+  else console.log("[Cmd] Tắt nhận lệnh Telegram (FXDREAM_POLL_COMMANDS=false) — chỉ gửi ảnh thông báo.");
   startLoops();
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {

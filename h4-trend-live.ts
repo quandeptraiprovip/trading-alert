@@ -146,6 +146,10 @@ export interface H4TrendLiveOptions {
   now?: () => number;
   /** Tự vào lệnh đêm khuya (00:00–06:00 VN) với 1/2 volume (mặc định true). */
   autoNightEntry?: boolean;
+  /** Kiểm tra bot chạy chung tài khoản (vd FX Dream) có đang giữ vị thế/lệnh chờ trên cùng mã không. */
+  peerHolding?: () => string | null;
+  /** Đồng bộ lại trạng thái bot chạy chung với sàn trước khi thực thi (vd sau khi bạn tự đóng lệnh cũ). */
+  syncPeer?: () => Promise<void>;
 }
 
 const FAPI_KLINES_URL = "https://fapi.binance.com/fapi/v1/klines";
@@ -223,6 +227,8 @@ export class H4TrendLive {
   private readonly fetchHtfCandlesFn: (() => Promise<Candle[]>) | null;
   private readonly now: () => number;
   private readonly autoNightEntry: boolean;
+  private readonly peerHolding: () => string | null;
+  private readonly syncPeer: () => Promise<void>;
   private readonly statePath: string;
   private readonly journalPath: string;
 
@@ -252,6 +258,8 @@ export class H4TrendLive {
     this.marketClosed = opts.marketClosed;
     this.now = opts.now ?? (() => Date.now());
     this.autoNightEntry = opts.autoNightEntry ?? true;
+    this.peerHolding = opts.peerHolding ?? (() => null);
+    this.syncPeer = opts.syncPeer ?? (async () => {});
 
     // Limit đủ dư để giữ đủ kênh + ATR + warm-up la bàn ngay cả sau khi bỏ nến cuối tuần Vàng.
     const entryLimit = this.entryTf === "1h" ? 1000 : this.entryTf === "4h" ? 420 : 300;
@@ -414,6 +422,15 @@ export class H4TrendLive {
     return count >= need;
   }
 
+  /** Đồng bộ nhanh vị thế với sàn — dùng cho bot chạy chung gọi trước khi mở lệnh mới. */
+  syncFromExchange(): Promise<void> {
+    return this.serial(async () => {
+      if (this.venue && this.isTradingReady()) {
+        await this.reconcileWithExchange();
+      }
+    });
+  }
+
   async tick(): Promise<void> {
     if (this.tickQueued) return;
     this.tickQueued = true;
@@ -541,6 +558,13 @@ export class H4TrendLive {
           this.cachedCandles[this.cachedCandles.length - 1]?.openTime ?? this.now(),
         );
       } else if (!this.state.position && hasEx) {
+        if (this.peerHolding()) {
+          if (this.state.foreignLocked) {
+            this.state.foreignLocked = false;
+            this.saveState();
+          }
+          return;
+        }
         if (!this.state.foreignLocked) {
           this.state.foreignLocked = true;
           this.saveState();
@@ -716,7 +740,9 @@ export class H4TrendLive {
     const bar = candles[sig.index];
     const night = isNightVn(createdAt);
     const justOpened = this.marketClosed ? this.marketClosed(sig.openTime - REOPEN_ASK_MS) : false;
-    const canAutoNight = this.autoNightEntry && night && !justOpened && this.venue != null && this.isTradingReady();
+    const peerBusy = this.peerHolding();
+    // Khi bot kia đang giữ lệnh trên cùng mã → KHÔNG tự vào ban đêm, vẫn đưa lên duyệt tay để bạn xem xét.
+    const canAutoNight = this.autoNightEntry && night && !justOpened && !peerBusy && this.venue != null && this.isTradingReady();
 
     const proposal: H4Proposal = {
       id,
@@ -768,9 +794,11 @@ export class H4TrendLive {
       return;
     }
 
-    const prefix = night && justOpened
-      ? "🌙 Giờ đêm nhưng thị trường vừa mở cửa lại — KHÔNG tự vào, hỏi ý bạn."
-      : undefined;
+    const prefix = peerBusy
+      ? `⚠️ Đang có lệnh (${peerBusy}) — vẫn gửi để bạn xem xét (không tự vào). Đóng/huỷ lệnh cũ trên sàn trước rồi bấm ✅ nếu muốn vào.`
+      : night && justOpened
+        ? "🌙 Giờ đêm nhưng thị trường vừa mở cửa lại — KHÔNG tự vào, hỏi ý bạn."
+        : undefined;
     const { msgId, hasPhoto } = await this.sendProposalMessage(proposal, candles, prefix, this.proposalButtons(proposal.id));
     proposal.messageId = msgId;
     proposal.hasPhoto = hasPhoto;
@@ -1128,8 +1156,15 @@ export class H4TrendLive {
         await this.expireProposal(p);
         return "Đề nghị đã hết hạn.";
       }
-      if (this.state.position) {
-        return "Mã này đang có vị thế mở.";
+      if (this.venue && this.isTradingReady()) {
+        await this.reconcileWithExchange();
+      }
+      await this.syncPeer();
+      const stillBusy = this.state.position ? "đang có vị thế mở" : this.peerHolding();
+      if (stillBusy) {
+        const msg = `⚠️ Chưa vào vì ${stillBusy} trên ${this.symbolUpper}. Đóng/huỷ lệnh cũ trước rồi bấm ✅ lại.`;
+        await sendTelegram(this.tg, msg, undefined);
+        return msg;
       }
       if (!this.venue || !this.isTradingReady()) {
         p.status = "approved";
@@ -1160,6 +1195,11 @@ export class H4TrendLive {
       this.saveState();
       return { ok: false, reply, statusLine };
     };
+
+    const peerBusy = this.peerHolding();
+    if (peerBusy) {
+      return fail(peerBusy, `⏸ Không vào: ${peerBusy} (một lệnh mỗi lúc trên cùng mã).`);
+    }
 
     // Kiểm tra vị thế lạ trên sàn (tránh đè lệnh của bot khác)
     let exPos;
@@ -1342,6 +1382,8 @@ export class H4TrendLive {
       const p = this.state.proposal;
       return `${head}\n⏳ Đang chờ duyệt: ${p.dir.toUpperCase()} ~${fmtPrice(p.entry)} · SL ${fmtPrice(p.stop)}${p.target != null ? ` · TP ${fmtPrice(p.target)}` : ""} (hạn ${formatTimeVn(p.expiresAt)})`;
     }
+    const peerBusy = this.peerHolding();
+    if (peerBusy) return `${head}\n⏸ Tạm nhường slot: ${peerBusy}.`;
     return `${head}\nTrạng thái: Đang canh nến ${this.tfTag} đóng (chưa có lệnh).`;
   }
 }
