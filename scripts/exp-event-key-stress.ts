@@ -19,6 +19,7 @@ import path from "path";
 import { Candle, TF_MS } from "../types";
 import { goldClosedNy } from "../market-hours";
 import { atrSeriesForward } from "../key-volume";
+import { nfpDate, OFFICIAL_CPI_DATES } from "../fxdream-event-key";
 
 const M5_MS = 5 * 60_000;
 const M15_MS = TF_MS["15m"];
@@ -38,30 +39,17 @@ function et(ds: string, h: number, min: number): number {
   return Date.UTC(y, m - 1, d, h + (isUsDst(y, m, d) ? 4 : 5), min);
 }
 
-const OFFICIAL_CPI: string[] = [
-  "2020-01-14","2020-02-12","2020-03-11","2020-04-10","2020-05-12","2020-06-10","2020-07-14","2020-08-12","2020-09-11","2020-10-13","2020-11-12","2020-12-10",
-  "2021-01-13","2021-02-10","2021-03-10","2021-04-13","2021-05-12","2021-06-10","2021-07-13","2021-08-11","2021-09-14","2021-10-13","2021-11-10","2021-12-10",
-  "2022-01-12","2022-02-10","2022-03-10","2022-04-12","2022-05-11","2022-06-10","2022-07-13","2022-08-10","2022-09-13","2022-10-13","2022-11-10","2022-12-13",
-  "2023-01-12","2023-02-14","2023-03-14","2023-04-12","2023-05-10","2023-06-13","2023-07-12","2023-08-10","2023-09-13","2023-10-12","2023-11-14","2023-12-12",
-  "2024-01-11","2024-02-13","2024-03-12","2024-04-10","2024-05-15","2024-06-12","2024-07-11","2024-08-14","2024-09-11","2024-10-10","2024-11-13","2024-12-11",
-  "2025-01-15","2025-02-12","2025-03-12","2025-04-10","2025-05-15","2025-06-18","2025-07-15","2025-08-13","2025-09-10","2025-10-24","2025-12-18",
-  "2026-01-13","2026-02-13","2026-03-11","2026-04-10","2026-05-12","2026-06-10","2026-07-14","2026-08-12","2026-09-11","2026-10-14","2026-11-10","2026-12-10",
-];
-
 interface Ev { time: number; type: "FOMC" | "CPI" | "NFP" }
 function loadMegaEvents(): Ev[] {
   const fomc: string[] = JSON.parse(fs.readFileSync(path.join(process.cwd(), ".cache/macro/fomc_dates.json"), "utf8"));
   const out: Ev[] = [
     ...fomc.map((d) => ({ time: et(d, 14, 0), type: "FOMC" as const })),
-    ...OFFICIAL_CPI.map((d) => ({ time: et(d, 8, 30), type: "CPI" as const })),
+    ...OFFICIAL_CPI_DATES.map((d) => ({ time: et(d, 8, 30), type: "CPI" as const })),
   ];
   for (let y = 2020; y <= 2026; y++) {
     for (let m = 1; m <= 12; m++) {
-      let d = 1;
-      while (new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 5) d++;
-      if (m === 7 && d === 4) d = 3;
-      if (m === 1 && d === 1) d = 8;
-      out.push({ time: et(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`, 8, 30), type: "NFP" });
+      const date = nfpDate(y, m);
+      if (date) out.push({ time: et(date, 8, 30), type: "NFP" });
     }
   }
   return out.sort((a, b) => a.time - b.time);

@@ -1,7 +1,8 @@
 /**
  * fxdream-event-key.ts — Nhánh thứ 5: `🔥 Event Key (FOMC / CPI / NFP)` (rút từ #44 & #25,
- * đã qua kiểm định khắc nghiệt 8 cổng tại `scripts/exp-event-key-stress.ts` — thắng sạch 5/5 Placebo,
- * dương cả 3 pha lệch mốc nến 0/+5/+10p trên BTC & Vàng Binance, dương OOS trên 7 mã crypto mù).
+ * kiểm định 8 cổng tại `scripts/exp-event-key-stress.ts`). Chạy lại 23/12/2026 sau khi sửa lịch CPI/NFP theo BLS:
+ * BTC + Vàng +0,32R/lệnh trước phí (t 1,8), sau phí +13,7R/112 lệnh (t 0,7); 7 mã crypto mù +2R/150 lệnh trước phí,
+ * -16R sau phí. Tức lợi thế CHƯA được chứng minh.
  *
  * Cơ chế ZERO-LOOKAHEAD (100% khớp bản đã kiểm định):
  *   1. Chỉ đánh dấu Event Key ở ĐÚNG nến M15 chứa mốc công bố tin MEGA Mỹ (FOMC 14:00 ET, CPI 08:30 ET, NFP 08:30 ET)
@@ -114,9 +115,9 @@ const OFFICIAL_FOMC_DATES: string[] = [
 ];
 
 /** Ngày công bố US CPI chính thức của BLS (2020–2027, 08:30 ET). */
-const OFFICIAL_CPI_DATES: string[] = [
+export const OFFICIAL_CPI_DATES: string[] = [
   // 2020
-  "2020-01-14","2020-02-12","2020-03-11","2020-04-10","2020-05-12","2020-06-10",
+  "2020-01-14","2020-02-13","2020-03-11","2020-04-10","2020-05-12","2020-06-10",
   "2020-07-14","2020-08-12","2020-09-11","2020-10-13","2020-11-12","2020-12-10",
   // 2021
   "2021-01-13","2021-02-10","2021-03-10","2021-04-13","2021-05-12","2021-06-10",
@@ -131,8 +132,8 @@ const OFFICIAL_CPI_DATES: string[] = [
   "2024-01-11","2024-02-13","2024-03-12","2024-04-10","2024-05-15","2024-06-12",
   "2024-07-11","2024-08-14","2024-09-11","2024-10-10","2024-11-13","2024-12-11",
   // 2025 (shutdown T10/2025)
-  "2025-01-15","2025-02-12","2025-03-12","2025-04-10","2025-05-15","2025-06-18",
-  "2025-07-15","2025-08-13","2025-09-10","2025-10-24","2025-12-18",
+  "2025-01-15","2025-02-12","2025-03-12","2025-04-10","2025-05-13","2025-06-11",
+  "2025-07-15","2025-08-12","2025-09-11","2025-10-24","2025-12-18",
   // 2026
   "2026-01-13","2026-02-13","2026-03-11","2026-04-10","2026-05-12","2026-06-10",
   "2026-07-14","2026-08-12","2026-09-11","2026-10-14","2026-11-10","2026-12-10",
@@ -140,6 +141,26 @@ const OFFICIAL_CPI_DATES: string[] = [
   "2027-01-13","2027-02-11","2027-03-10","2027-04-13","2027-05-12","2027-06-10",
   "2027-07-14","2027-08-11","2027-09-14","2027-10-14","2027-11-10","2027-12-10",
 ];
+
+/** Các tháng BLS KHÔNG công bố NFP vào thứ Sáu đầu tháng (lịch chính thức 2020–2027); null = tháng đó không có bản tin. */
+const NFP_DATE_OVERRIDES: Record<string, string | null> = {
+  "2020-01": "2020-01-10", "2020-05": "2020-05-08", "2020-07": "2020-07-02", "2021-01": "2021-01-08", "2021-10": "2021-10-08",
+  "2022-07": "2022-07-08", "2023-03": "2023-03-10", "2023-12": "2023-12-08", "2024-03": "2024-03-08",
+  "2025-01": "2025-01-10", "2025-07": "2025-07-03", "2025-10": null, "2025-11": "2025-11-20", "2025-12": "2025-12-16",
+  "2026-01": "2026-01-09", "2026-02": "2026-02-11", "2026-05": "2026-05-08", "2026-07": "2026-07-02",
+  "2027-01": "2027-01-08", "2027-10": "2027-10-08",
+};
+
+/** Ngày ra NFP của tháng `m` (1–12) năm `y`: theo lịch BLS, ngoài ra là thứ Sáu đầu tháng. */
+export function nfpDate(y: number, m: number): string | null {
+  const month = `${y}-${String(m).padStart(2, "0")}`;
+  if (month in NFP_DATE_OVERRIDES) return NFP_DATE_OVERRIDES[month];
+  let d = 1;
+  while (new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 5) d++;
+  if (m === 7 && d === 4) d = 3;
+  if (m === 1 && d === 1) d = 8;
+  return `${month}-${String(d).padStart(2, "0")}`;
+}
 
 let cachedDefaultEvents: MegaEvent[] | null = null;
 
@@ -150,14 +171,10 @@ export function buildMegaEventCalendar(dataDir?: string, extraEvents?: MegaEvent
       ...OFFICIAL_FOMC_DATES.map((d) => ({ time: etDateToUtcMs(d, 14, 0), type: "FOMC" as const })),
       ...OFFICIAL_CPI_DATES.map((d) => ({ time: etDateToUtcMs(d, 8, 30), type: "CPI" as const })),
     ];
-    // NFP: Thứ 6 đầu tháng (08:30 ET), xử lý lễ Quốc khánh 04/07 & Tết Dương lịch 01/01.
     for (let y = 2020; y <= 2030; y++) {
       for (let m = 1; m <= 12; m++) {
-        let d = 1;
-        while (new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 5) d++;
-        if (m === 7 && d === 4) d = 3;
-        if (m === 1 && d === 1) d = 8;
-        evs.push({ time: etDateToUtcMs(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`, 8, 30), type: "NFP" });
+        const date = nfpDate(y, m);
+        if (date) evs.push({ time: etDateToUtcMs(date, 8, 30), type: "NFP" });
       }
     }
     cachedDefaultEvents = evs.sort((a, b) => a.time - b.time);

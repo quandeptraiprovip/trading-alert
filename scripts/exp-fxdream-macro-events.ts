@@ -56,31 +56,6 @@ function etToUtcMs(dateStr: string, hourEt: number, minEt: number): number {
   return Date.UTC(y, m - 1, d, hourEt + offsetHours, minEt, 0, 0);
 }
 
-// 83 ngày công bố US CPI chính thức của BLS (2020–2026), 08:30 ET
-const OFFICIAL_CPI_DATES: string[] = [
-  // 2020
-  "2020-01-14","2020-02-12","2020-03-11","2020-04-10","2020-05-12","2020-06-10",
-  "2020-07-14","2020-08-12","2020-09-11","2020-10-13","2020-11-12","2020-12-10",
-  // 2021
-  "2021-01-13","2021-02-10","2021-03-10","2021-04-13","2021-05-12","2021-06-10",
-  "2021-07-13","2021-08-11","2021-09-14","2021-10-13","2021-11-10","2021-12-10",
-  // 2022
-  "2022-01-12","2022-02-10","2022-03-10","2022-04-12","2022-05-11","2022-06-10",
-  "2022-07-13","2022-08-10","2022-09-13","2022-10-13","2022-11-10","2022-12-13",
-  // 2023
-  "2023-01-12","2023-02-14","2023-03-14","2023-04-12","2023-05-10","2023-06-13",
-  "2023-07-12","2023-08-10","2023-09-13","2023-10-12","2023-11-14","2023-12-12",
-  // 2024
-  "2024-01-11","2024-02-13","2024-03-12","2024-04-10","2024-05-15","2024-06-12",
-  "2024-07-11","2024-08-14","2024-09-11","2024-10-10","2024-11-13","2024-12-11",
-  // 2025 (Oct 2025 shutdown -> Sep CPI dời sang Oct 24, Nov CPI Dec 18)
-  "2025-01-15","2025-02-12","2025-03-12","2025-04-10","2025-05-15","2025-06-18",
-  "2025-07-15","2025-08-13","2025-09-10","2025-10-24","2025-12-18",
-  // 2026
-  "2026-01-13","2026-02-13","2026-03-11","2026-04-10","2026-05-12","2026-06-10",
-  "2026-07-14","2026-08-12","2026-09-11","2026-10-14","2026-11-10","2026-12-10",
-];
-
 interface MacroEvent {
   time: number;
   type: "FOMC" | "CPI" | "NFP" | "CLAIMS" | "ISM";
@@ -93,16 +68,12 @@ function buildUsEventCalendar(): MacroEvent[] {
   for (const d of fomcDates) events.push({ time: etToUtcMs(d, 14, 0), type: "FOMC", tier: "mega" });
   for (const d of OFFICIAL_CPI_DATES) events.push({ time: etToUtcMs(d, 8, 30), type: "CPI", tier: "mega" });
 
-  // NFP (Thứ 6 đầu tháng, 08:30 ET; nếu rơi vào 01/01 hoặc 04/07 thì dời sang Thứ 6 tuần sau / Thứ 5 03/07)
+  // NFP (08:30 ET, lịch BLS)
   // ISM PMI (ngày làm việc đầu tháng, 10:00 ET)
   for (let y = 2020; y <= 2026; y++) {
     for (let m = 1; m <= 12; m++) {
-      // NFP: first Friday
-      let nfpDay = 1;
-      while (new Date(Date.UTC(y, m - 1, nfpDay)).getUTCDay() !== 5) nfpDay++;
-      if (m === 7 && nfpDay === 4) nfpDay = 3; // July 4 holiday -> Thursday Jul 3
-      if (m === 1 && nfpDay === 1) nfpDay = 8; // New Year's Day -> Jan 8
-      events.push({ time: etToUtcMs(`${y}-${String(m).padStart(2, "0")}-${String(nfpDay).padStart(2, "0")}`, 8, 30), type: "NFP", tier: "mega" });
+      const nfp = nfpDate(y, m);
+      if (nfp) events.push({ time: etToUtcMs(nfp, 8, 30), type: "NFP", tier: "mega" });
 
       // ISM PMI: first Mon-Fri (skip Jan 1 / Jul 4)
       let ismDay = 1;

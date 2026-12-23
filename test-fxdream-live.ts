@@ -854,6 +854,16 @@ function testEventKeyCalendarAndDetector(): void {
   assert.equal(upcoming2027[1].type, "CPI", "tin thứ 2 là CPI 13/01/2027");
   assert.equal(upcoming2027[2].type, "FOMC", "tin thứ 3 là FOMC 27/01/2027");
 
+  // Đối chiếu lịch BLS: những ngày CPI/NFP từng ghi sai.
+  const daysOf = (type: string) => new Set(buildMegaEventCalendar().filter((e) => e.type === type).map((e) => new Date(e.time).toISOString().slice(0, 10)));
+  const cpiDays = daysOf("CPI");
+  for (const [right, wrong] of [["2020-02-13", "2020-02-12"], ["2025-05-13", "2025-05-15"], ["2025-06-11", "2025-06-18"], ["2025-08-12", "2025-08-13"], ["2025-09-11", "2025-09-10"]])
+    assert.ok(cpiDays.has(right) && !cpiDays.has(wrong), `CPI phải là ${right}, không phải ${wrong}`);
+  const nfpDays = daysOf("NFP");
+  for (const [right, wrong] of [["2024-03-08", "2024-03-01"], ["2025-11-20", "2025-11-07"], ["2026-02-11", "2026-02-06"], ["2027-10-08", "2027-10-01"]])
+    assert.ok(nfpDays.has(right) && !nfpDays.has(wrong), `NFP phải là ${right}, không phải ${wrong}`);
+  assert.ok(![...nfpDays].some((d) => d.startsWith("2025-10")), "10/2025 không có NFP (chính phủ Mỹ đóng cửa)");
+
   // Kiểm tra override từ event-calendar.json trong dataDir.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fxdream-evcal-"));
   const customTime = Date.UTC(2031, 5, 15, 18, 0);
