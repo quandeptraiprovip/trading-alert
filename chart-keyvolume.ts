@@ -137,7 +137,7 @@ const BRANCH_LABELS: Record<KeyVolumeTrade["branch"], string> = {
   "key-lower-high": "đỉnh thấp dần (đáy cao dần) sau phản ứng tại key",
 };
 
-function round(value: number, digits: number): number {
+export function round(value: number, digits: number): number {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
 }
@@ -146,7 +146,7 @@ function priceDigits(value: number): number {
   return value >= 1000 ? 1 : value >= 1 ? 2 : 5;
 }
 
-function fmtPrice(value: number): string {
+export function fmtPrice(value: number): string {
   const digits = priceDigits(value);
   return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
@@ -210,7 +210,7 @@ function num(value: number, digits = 2): string {
   return String(round(value, digits)).replace(".", ",");
 }
 
-function holdText(bars: number): string {
+export function holdText(bars: number): string {
   const minutes = bars * 15;
   if (minutes < 60) return `${minutes} phút`;
   const h = Math.floor(minutes / 60);
@@ -252,7 +252,7 @@ function makeSo(
   return { kind: "so", label, value, actual, gate, gateDir, gateLabel, say, state: pass ? "pass" : "fail", chart };
 }
 
-function makeCo(
+export function makeCo(
   label: string,
   state: "pass" | "fail" | "info",
   say: string,

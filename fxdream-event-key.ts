@@ -225,15 +225,16 @@ export function nextMegaEvents(nowMs: number, count = 4, dataDir?: string, extra
 /**
  * Quét tuần tự cửa sổ nến M15 ĐÃ ĐÓNG (`0..L`, zero-lookahead) để:
  *   - trả về tín hiệu `signal` NẾU ĐÚNG nến cuối cùng `L` vừa đóng kích hoạt retest Event Key;
- *   - trả về danh sách `activeKeys` đang được theo dõi (hiển thị trên `/events` và `/status`).
+ *   - trả về danh sách `activeKeys` đang được theo dõi (hiển thị trên `/events` và `/status`);
+ *   - trả về `signals`: mọi tín hiệu trong cửa sổ, cho chart UI vẽ lại (bot chỉ dùng `signal`).
  */
 export function detectEventKeyAtLatest(
   bars: Candle[],
   events: MegaEvent[],
   params: EventKeyParams = EVENT_KEY_CONFIG,
-): { signal: EventKeySignal | null; activeKeys: ActiveEventKey[] } {
+): { signal: EventKeySignal | null; activeKeys: ActiveEventKey[]; signals: EventKeySignal[] } {
   const L = bars.length - 1;
-  if (L < 40 || !events.length) return { signal: null, activeKeys: [] };
+  if (L < 40 || !events.length) return { signal: null, activeKeys: [], signals: [] };
 
   const atr = atrSeriesForward(bars);
   const maxAgeBars = params.maxAgeDays * 96;
@@ -267,7 +268,7 @@ export function detectEventKeyAtLatest(
 
   const keys: InternalKey[] = [];
   let lastTradeIdx = -100;
-  let signalAtLatest: EventKeySignal | null = null;
+  const signals: EventKeySignal[] = [];
 
   for (let i = 40; i <= L; i++) {
     const b = bars[i];
@@ -334,24 +335,21 @@ export function detectEventKeyAtLatest(
         const sf = risk / entry;
         if (sf >= params.minStopPct && sf <= params.maxStopPct) {
           lastTradeIdx = i;
-          if (i === L) {
-            const target = long ? entry + params.tpR * risk : entry - params.tpR * risk;
-            signalAtLatest = {
-              id: `ev-${ek.ev.type.toLowerCase()}-${ek.eventBarTime}-${b.openTime}`,
-              dir: ek.dir,
-              eventType: ek.ev.type,
-              eventTime: ek.ev.time,
-              eventBarTime: ek.eventBarTime,
-              triggerTime: b.openTime,
-              anchorPrice: ek.anchorPrice,
-              zoneLow: ek.zl,
-              zoneHigh: ek.zh,
-              entry,
-              stop,
-              target,
-              touchNumber: ek.tc,
-            };
-          }
+          signals.push({
+            id: `ev-${ek.ev.type.toLowerCase()}-${ek.eventBarTime}-${b.openTime}`,
+            dir: ek.dir,
+            eventType: ek.ev.type,
+            eventTime: ek.ev.time,
+            eventBarTime: ek.eventBarTime,
+            triggerTime: b.openTime,
+            anchorPrice: ek.anchorPrice,
+            zoneLow: ek.zl,
+            zoneHigh: ek.zh,
+            entry,
+            stop,
+            target: long ? entry + params.tpR * risk : entry - params.tpR * risk,
+            touchNumber: ek.tc,
+          });
         }
       }
     }
@@ -372,5 +370,6 @@ export function detectEventKeyAtLatest(
       expiresAt: ek.eventBarTime + params.maxAgeDays * DAY_MS,
     }));
 
-  return { signal: signalAtLatest, activeKeys };
+  const last = signals.at(-1);
+  return { signal: last?.triggerTime === bars[L].openTime ? last : null, activeKeys, signals };
 }

@@ -6,31 +6,33 @@
     <meta name="theme-color" content="#131722" />
     <meta
       name="description"
-      content="Biểu đồ BTCUSDT và XAUUSDT kiểu TradingView với lớp FX Dream, Key Volume, Turtle/Fast và nhật ký theo R."
+      content="Biểu đồ BTCUSDT và XAUUSDT chuẩn TradingView Supercharts với lớp FX Dream, Key Volume và nhật ký theo R."
     />
-    <title>Market Playbook</title>
+    <title>Market Playbook · TradingView Chart</title>
     <link rel="preconnect" href="https://unpkg.com" />
     <link rel="stylesheet" href="/styles.css" />
     <script
       defer
-      src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"
+      src="https://unpkg.com/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js"
     ></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#chart-section">Đến biểu đồ</a>
-    <div class="app-shell">
+    <div class="app-shell" id="app-shell">
       <header class="tv-topbar" aria-label="Thanh công cụ trên">
         <div class="symbol-search" id="symbol-search-wrap">
-          <button class="symbol-button" id="symbol-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="symbol-menu">
-            <span class="symbol-mark" id="symbol-button-mark" aria-hidden="true">₿</span>
+          <button class="symbol-button" id="symbol-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="symbol-menu" title="Tìm kiếm mã (/)">
+            <span class="symbol-mark is-btc" id="symbol-button-mark" aria-hidden="true">₿</span>
             <span id="symbol-button-label">BTCUSDT</span>
+            <span class="topbar-venue-pill" id="topbar-venue-pill">BINANCE</span>
             <svg class="tv-caret" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4" /></svg>
           </button>
           <div class="symbol-menu" id="symbol-menu" role="dialog" aria-label="Chọn mã" hidden>
             <label class="symbol-menu-search" for="symbol-search">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 4a5 5 0 1 1 0 10A5 5 0 0 1 9 4zm7 12-3.4-3.4" /></svg>
-              <input id="symbol-search" type="search" placeholder="Tìm mã" autocomplete="off" spellcheck="false" />
+              <input id="symbol-search" type="search" placeholder="Tìm mã (VD: BTC, XAU, vàng…)" autocomplete="off" spellcheck="false" />
+              <kbd class="tv-kbd">ESC</kbd>
             </label>
             <div class="symbol-menu-head" aria-hidden="true"><span>Mã</span><span>Mô tả</span><span>Sàn</span></div>
             <div class="symbol-menu-list" id="symbol-menu-list">
@@ -46,29 +48,43 @@
               </button>
             </div>
             <p class="symbol-menu-empty" id="symbol-menu-empty" hidden>Không có mã khớp.</p>
-            <p class="symbol-menu-foot">Chart chỉ hỗ trợ hai mã: BTCUSDT và XAUUSDT (Binance Futures).</p>
+            <p class="symbol-menu-foot">Chart hỗ trợ hai mã: BTCUSDT và XAUUSDT (Binance Futures · M15).</p>
           </div>
         </div>
 
         <span class="tv-sep" aria-hidden="true"></span>
         <div class="tv-group" role="group" aria-label="Khung thời gian">
-          <button class="timeframe-button is-active" type="button" aria-pressed="true">15m</button>
+          <button class="timeframe-button is-active" type="button" aria-pressed="true" title="Khung thời gian 15 phút">15m</button>
+        </div>
+
+        <span class="tv-sep" aria-hidden="true"></span>
+        <div class="tv-group" role="group" aria-label="Kiểu biểu đồ">
+          <button class="tv-icon-button chart-style-btn is-active" type="button" data-chart-style="candles" aria-pressed="true" aria-label="Nến Nhật" title="Nến Nhật (Candles)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 3v14M4.5 6.5h4v7h-4zM13.5 3v14M11.5 5.5h4v8h-4z" /></svg>
+          </button>
+          <button class="tv-icon-button chart-style-btn" type="button" data-chart-style="hollow" aria-pressed="false" aria-label="Nến rỗng" title="Nến rỗng (Hollow Candles)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 3v3.5m0 7V17M4.5 6.5h4v7h-4zM13.5 3v2.5m0 8V17M11.5 5.5h4v8h-4z" /></svg>
+          </button>
+          <button class="tv-icon-button chart-style-btn" type="button" data-chart-style="line" aria-pressed="false" aria-label="Đường giá" title="Đường giá (Line)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14 4.5-5 4 3 5.5-7" /></svg>
+          </button>
         </div>
 
         <span class="tv-sep" aria-hidden="true"></span>
         <div class="layer-menu" id="layer-menu">
-          <button class="tv-text-button layer-menu-button" id="layer-menu-button" type="button" aria-expanded="false" aria-controls="layer-menu-list">
-            <span class="fx-mark" aria-hidden="true">ƒx</span>
-            Chỉ báo &amp; lớp <b id="layer-menu-count">5/5</b>
+          <button class="tv-text-button layer-menu-button" id="layer-menu-button" type="button" aria-expanded="false" aria-controls="layer-menu-list" title="Bật/tắt chỉ báo & lớp phủ">
+            <svg class="tv-indicator-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 14.5 7.5 9l3.5 3.5 5.5-7M13 5.5h3.5V9" /></svg>
+            <span>Chỉ báo &amp; lớp</span>
+            <b id="layer-menu-count">5/5</b>
           </button>
           <div class="layer-menu-list" id="layer-menu-list" role="group" aria-label="Bật tắt các lớp vẽ trên biểu đồ" hidden></div>
         </div>
 
         <span class="tv-sep" aria-hidden="true"></span>
         <div class="chart-view-switch" role="group" aria-label="Lọc lệnh hiển thị trên biểu đồ">
-          <button class="chart-view-button" type="button" data-chart-view="all" aria-pressed="false">Tất cả lệnh</button>
-          <button class="chart-view-button" type="button" data-chart-view="selected" aria-pressed="false">1 lệnh</button>
-          <button class="chart-view-button is-active" type="button" data-chart-view="clean" aria-pressed="true">Chart trống</button>
+          <button class="chart-view-button" type="button" data-chart-view="all" aria-pressed="false" title="Hiện tất cả vị thế và tín hiệu">Tất cả lệnh</button>
+          <button class="chart-view-button" type="button" data-chart-view="selected" aria-pressed="false" title="Chỉ hiện lệnh đang chọn">1 lệnh</button>
+          <button class="chart-view-button is-active" type="button" data-chart-view="clean" aria-pressed="true" title="Ẩn các hộp lệnh để xem nến sạch">Chart trống</button>
         </div>
         <span class="sr-only" id="chart-view-summary" aria-live="polite">Không hiện lệnh · sẵn sàng thêm mẫu</span>
 
@@ -82,104 +98,149 @@
           </span>
         </div>
         <span class="tv-sep" aria-hidden="true"></span>
-        <button class="tv-icon-button" id="chart-fullscreen" type="button" aria-label="Toàn màn hình" title="Toàn màn hình">
+        <button class="tv-icon-button" id="reload-chart" type="button" aria-label="Tải lại dữ liệu" title="Làm mới dữ liệu nến">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 6.5V3m0 0H13m3.5 0-2.1 2.1A6 6 0 1 0 16 12" /></svg>
+        </button>
+        <button class="tv-icon-button" id="chart-fullscreen" type="button" aria-label="Toàn màn hình" title="Chế độ toàn màn hình">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5v-4h4m5 0h4v4m0 5v4h-4m-5 0h-4v-4" /></svg>
         </button>
       </header>
 
-      <div class="tv-body">
+      <div class="tv-body" id="tv-body">
         <nav class="drawing-tools" aria-label="Công cụ vẽ trên biểu đồ">
-          <button class="drawing-tool is-active" type="button" data-drawing-mode="select" aria-pressed="true" aria-label="Chọn hình vẽ">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 3 10 7-5 1.5L8.5 16z" /></svg>
-            <span>Chọn</span>
+          <button class="drawing-tool is-active" type="button" data-drawing-mode="select" aria-pressed="true" aria-label="Con trỏ chọn (Esc)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" /><circle cx="10" cy="10" r="2" /></svg>
+            <span>Con trỏ Chữ thập <kbd>Esc</kbd></span>
           </button>
           <span class="drawing-tool-divider" aria-hidden="true"></span>
-          <button class="drawing-tool position-placement-tool long-position-tool" id="add-long-plan" type="button" aria-pressed="false" aria-label="Công cụ Long Position: nhấp lên chart để đặt lệnh">
+          <button class="drawing-tool position-placement-tool long-position-tool" id="add-long-plan" type="button" aria-pressed="false" aria-label="Long Position (L): nhấp lên chart để đặt lệnh">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 3.5h13v6h-13zM3.5 11.5h13v5h-13z" /><path d="m7.5 7.5 2.5-2.5 2.5 2.5" /></svg>
-            <span>Long Position</span>
+            <span>Long Position <kbd>L</kbd></span>
           </button>
-          <button class="drawing-tool position-placement-tool short-position-tool" id="add-short-plan" type="button" aria-pressed="false" aria-label="Công cụ Short Position: nhấp lên chart để đặt lệnh">
+          <button class="drawing-tool position-placement-tool short-position-tool" id="add-short-plan" type="button" aria-pressed="false" aria-label="Short Position (S): nhấp lên chart để đặt lệnh">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 3.5h13v5h-13zM3.5 10.5h13v6h-13z" /><path d="m7.5 12.5 2.5 2.5 2.5-2.5" /></svg>
-            <span>Short Position</span>
+            <span>Short Position <kbd>S</kbd></span>
           </button>
           <span class="drawing-tool-divider" aria-hidden="true"></span>
-          <button class="drawing-tool" type="button" data-drawing-mode="rectangle" aria-pressed="false" aria-label="Vẽ vùng phản ứng và entry tiềm năng">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="5" width="13" height="10" rx="1" /></svg>
-            <span>Vùng phản ứng</span>
+          <button class="drawing-tool" type="button" data-drawing-mode="rectangle" aria-pressed="false" aria-label="Vẽ vùng phản ứng (R)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="5" width="13" height="10" rx="1" /><circle cx="3.5" cy="5" r="1.3" /><circle cx="16.5" cy="15" r="1.3" /></svg>
+            <span>Vùng phản ứng <kbd>R</kbd></span>
           </button>
-          <button class="drawing-tool" type="button" data-drawing-mode="line" aria-pressed="false" aria-label="Vẽ đường phân tích">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.5 15.5 11-11M3 14h3v3H3zM14 3h3v3h-3z" /></svg>
-            <span>Đường phân tích</span>
+          <button class="drawing-tool" type="button" data-drawing-mode="line" aria-pressed="false" aria-label="Vẽ đường xu hướng (T)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.5 15.5 11-11" /><circle cx="4.5" cy="15.5" r="1.6" /><circle cx="15.5" cy="4.5" r="1.6" /></svg>
+            <span>Đường phân tích <kbd>T</kbd></span>
+          </button>
+          <button class="drawing-tool" type="button" data-drawing-mode="hline" aria-pressed="false" aria-label="Vẽ đường ngang mức giá (H)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10h15" /><circle cx="10" cy="10" r="1.8" /></svg>
+            <span>Đường mức ngang <kbd>H</kbd></span>
           </button>
           <span class="drawing-tool-divider" aria-hidden="true"></span>
-          <button class="drawing-tool drawing-delete" id="delete-drawing" type="button" disabled aria-label="Xóa hình đang chọn">
+          <button class="drawing-tool drawing-magnet" id="toggle-magnet" type="button" aria-pressed="false" aria-label="Chế độ Nam châm hút OHLC (M)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 4v6.5a4.5 4.5 0 0 0 9 0V4M3.5 4h4M12.5 4h4M5.5 7h2M12.5 7h2" /></svg>
+            <span>Nam châm OHLC <kbd>M</kbd></span>
+          </button>
+          <button class="drawing-tool" id="toggle-hide-drawings" type="button" aria-pressed="false" aria-label="Ẩn/hiện hình vẽ tay">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s3-5.5 7.5-5.5S17.5 10 17.5 10s-3 5.5-7.5 5.5S2.5 10 2.5 10z" /><circle cx="10" cy="10" r="2.2" /></svg>
+            <span>Ẩn/Hiện hình vẽ</span>
+          </button>
+          <button class="drawing-tool drawing-delete" id="delete-drawing" type="button" disabled aria-label="Xóa hình đang chọn (Del)">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6v10h8V6M4 6h12M8 6V4h4v2m-4 3v4m4-4v4" /></svg>
-            <span>Xóa hình</span>
+            <span>Xóa hình đang chọn <kbd>Del</kbd></span>
           </button>
           <span class="drawing-save-state" id="drawing-count">0 hình · lưu local</span>
         </nav>
 
-        <div class="chart-column">
+        <main class="chart-column" id="chart-column">
           <figure class="chart-card" id="chart-section">
             <div class="chart-wrap" id="chart-wrap">
               <div id="price-chart" aria-label="Biểu đồ nến thị trường và volume"></div>
               <button class="position-placement-layer" id="position-placement-layer" type="button" aria-label="Nhấp để đặt Entry" hidden></button>
 
-              <div class="chart-legend">
+              <div class="chart-legend" id="chart-legend">
                 <div class="legend-main" aria-live="polite">
-                  <span class="symbol-mark legend-mark" id="legend-mark" aria-hidden="true">₿</span>
+                  <span class="symbol-mark legend-mark is-btc" id="legend-mark" aria-hidden="true">₿</span>
                   <strong id="legend-symbol">Bitcoin / TetherUS · 15 · Binance</strong>
-                  <span class="legend-ohlc">
+                  <span class="legend-status-dot" title="Dữ liệu M15 trực tuyến" aria-hidden="true"></span>
+                  <span class="legend-ohlc" id="legend-ohlc">
                     <span>O<b id="legend-open">—</b></span>
                     <span>H<b id="legend-high">—</b></span>
                     <span>L<b id="legend-low">—</b></span>
                     <span>C<b id="legend-close">—</b></span>
                     <b class="legend-change" id="legend-change"></b>
                   </span>
-                </div>
-                <div class="legend-row legend-volume">Vol <b id="legend-volume">—</b></div>
-                <div class="legend-row legend-rsi">RSI 14 <b id="legend-rsi">—</b></div>
-                <div class="legend-row keyvol-tools" id="keyvol-tools" role="group" aria-label="Lớp Key Volume trên chart">
-                  <button class="keyvol-power is-active" id="keyvol-power" type="button" aria-pressed="true">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 14h14M6 14V8m4 6V4m4 10v-3" /></svg>
-                    <span>Key Volume</span>
+                  <span class="legend-countdown" id="legend-countdown" title="Thời gian đóng nến M15 hiện tại">--:--</span>
+                  <button class="legend-collapse-btn" id="legend-collapse-btn" type="button" aria-expanded="true" aria-label="Thu gọn/mở rộng chỉ báo trên biểu đồ" title="Ẩn/hiện dòng chỉ báo">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4" /></svg>
                   </button>
-                  <button class="keyvol-tf is-active" type="button" data-keyvol-tf="15m" aria-pressed="true">M15</button>
-                  <label class="keyvol-range" for="keyvol-min-ratio">
-                    <span>vol ≥ ×<output id="keyvol-min-ratio-out">3</output></span>
-                    <input id="keyvol-min-ratio" type="range" min="2" max="12" step="0.5" value="3" />
-                  </label>
-                  <label class="keyvol-check" for="keyvol-unbroken">
-                    <input id="keyvol-unbroken" type="checkbox" checked />
-                    <span>chưa bị đóng xuyên</span>
-                  </label>
-                  <span class="keyvol-count" id="keyvol-count">— key</span>
-                  <span class="keyvol-count keyvol-judged" id="keyvol-judged">0 đã chấm</span>
                 </div>
+
+                <div class="legend-indicators" id="legend-indicators">
+                  <div class="legend-row legend-volume">
+                    <span class="legend-ind-title">Vol · USDT</span>
+                    <b id="legend-volume">—</b>
+                  </div>
+
+                  <div class="legend-row keyvol-tools" id="keyvol-tools" role="group" aria-label="Lớp Key Volume trên chart">
+                    <button class="keyvol-power is-active" id="keyvol-power" type="button" aria-pressed="true" title="Bật/tắt đường Key Volume trên biểu đồ">
+                      <svg class="eye-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>
+                      <span>Key Volume</span>
+                    </button>
+                    <button class="keyvol-tf is-active" type="button" data-keyvol-tf="15m" aria-pressed="true">M15</button>
+                    <span class="keyvol-count" id="keyvol-count">— key</span>
+                    <span class="keyvol-count keyvol-judged" id="keyvol-judged">0 đã chấm</span>
+                    <div class="keyvol-settings-wrap" id="keyvol-settings-wrap">
+                      <button class="keyvol-settings-btn" id="keyvol-settings-btn" type="button" aria-expanded="false" aria-controls="keyvol-settings-popover" aria-label="Cài đặt bộ lọc Key Volume" title="Cài đặt bộ lọc Key Volume">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" /><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" /></svg>
+                      </button>
+                      <div class="keyvol-settings-popover" id="keyvol-settings-popover" role="dialog" aria-label="Cài đặt bộ lọc Key Volume" hidden>
+                        <div class="keyvol-settings-title">Bộ lọc Key Volume</div>
+                        <label class="keyvol-range" for="keyvol-min-ratio" title="Ngưỡng đột biến volume tối thiểu">
+                          <span>Ngưỡng volume: ≥ ×<output id="keyvol-min-ratio-out">3</output></span>
+                          <input id="keyvol-min-ratio" type="range" min="2" max="12" step="0.5" value="3" />
+                        </label>
+                        <label class="keyvol-check" for="keyvol-unbroken" title="Chỉ hiện các mức Key chưa bị nến đóng xuyên qua">
+                          <input id="keyvol-unbroken" type="checkbox" checked />
+                          <span>Chỉ hiện mức chưa bị đóng xuyên</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="legend-row legend-rsi" id="legend-rsi-row">
+                    <button class="legend-eye-btn is-active" id="rsi-toggle-btn" type="button" aria-pressed="true" title="Bật/tắt chỉ báo RSI 14">
+                      <svg class="eye-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>
+                      <span>RSI (14, close)</span>
+                    </button>
+                    <b id="legend-rsi">—</b>
+                  </div>
+                </div>
+              </div>
+
+              <div class="rsi-pane-divider" id="rsi-pane-divider" aria-hidden="true">
+                <span class="rsi-pane-label">RSI (14) <em id="rsi-pane-val">—</em></span>
               </div>
 
               <div class="position-placement-hint" id="position-placement-hint" role="status" aria-live="polite" hidden>
                 <strong id="position-placement-title">Long Position</strong>
-                <span>Nhấp lên chart để đặt Entry</span>
+                <span>Nhấp lên vùng nến để đặt Entry</span>
                 <kbd>Esc</kbd>
               </div>
               <svg class="keyvol-layer" id="keyvol-layer" aria-hidden="true"></svg>
-              <svg class="strategy-context-layer" id="strategy-context-layer" aria-hidden="true"></svg>
               <svg class="evidence-layer" id="evidence-layer" aria-hidden="true"></svg>
               <svg class="drawing-layer" id="drawing-layer" aria-label="Các vùng phản ứng và đường phân tích đã vẽ trên biểu đồ"></svg>
               <div class="order-levels" id="order-levels" aria-label="Các vị thế LONG và SHORT đang được lập kế hoạch"></div>
 
               <div class="chart-nav" role="toolbar" aria-label="Phóng to, thu nhỏ và cuộn biểu đồ">
-                <button type="button" data-chart-nav="zoom-out" aria-label="Thu nhỏ" title="Thu nhỏ">
+                <button type="button" data-chart-nav="zoom-out" aria-label="Thu nhỏ" title="Thu nhỏ (−)">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10" /></svg>
                 </button>
-                <button type="button" data-chart-nav="zoom-in" aria-label="Phóng to" title="Phóng to">
+                <button type="button" data-chart-nav="zoom-in" aria-label="Phóng to" title="Phóng to (+)">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10" /></svg>
                 </button>
-                <button type="button" data-chart-nav="left" aria-label="Cuộn sang trái" title="Cuộn sang trái">
+                <button type="button" data-chart-nav="left" aria-label="Cuộn sang trái" title="Cuộn sang trái (←)">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5" /></svg>
                 </button>
-                <button type="button" data-chart-nav="right" aria-label="Cuộn sang phải" title="Cuộn sang phải">
+                <button type="button" data-chart-nav="right" aria-label="Cuộn sang phải" title="Cuộn sang phải (→)">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5" /></svg>
                 </button>
                 <button type="button" id="fit-chart" aria-label="Đặt lại biểu đồ (Alt+R)" title="Đặt lại biểu đồ (Alt+R)">
@@ -198,264 +259,218 @@
 
             <div class="chart-statusbar" role="toolbar" aria-label="Khoảng lịch sử và thang giá">
               <div class="tv-group" role="group" aria-label="Lịch sử nến">
-                <button class="range-button" type="button" data-history-days="60" aria-pressed="false">60 ngày</button>
-                <button class="range-button is-active" type="button" data-history-days="120" aria-pressed="true">120 ngày</button>
-                <button class="range-button" type="button" data-history-days="250" aria-pressed="false">250 ngày</button>
-                <button class="range-button" type="button" data-history-days="400" aria-pressed="false">400 ngày</button>
+                <button class="range-button" type="button" data-history-days="60" aria-pressed="false" title="Tải 60 ngày lịch sử">60D</button>
+                <button class="range-button is-active" type="button" data-history-days="120" aria-pressed="true" title="Tải 120 ngày lịch sử">120D</button>
+                <button class="range-button" type="button" data-history-days="250" aria-pressed="false" title="Tải 250 ngày lịch sử">250D</button>
+                <button class="range-button" type="button" data-history-days="400" aria-pressed="false" title="Tải 400 ngày lịch sử">400D</button>
               </div>
               <span class="tv-sep" aria-hidden="true"></span>
-              <button class="tv-icon-button is-small" id="reload-chart" type="button" aria-label="Tải lại dữ liệu" title="Tải lại dữ liệu">
-                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 6.5V3m0 0H13m3.5 0-2.1 2.1A6 6 0 1 0 16 12" /></svg>
-              </button>
+              <span class="statusbar-hint" id="statusbar-candle-info">— nến · M15</span>
               <span class="tv-grow"></span>
               <span class="chart-clock"><time id="chart-clock">--:--:--</time> (UTC+7)</span>
               <span class="tv-sep" aria-hidden="true"></span>
-              <button class="scale-button" id="scale-percent" type="button" aria-pressed="false" title="Thang phần trăm">%</button>
-              <button class="scale-button" id="scale-log" type="button" aria-pressed="false" title="Thang logarit">log</button>
-              <button class="scale-button is-active" id="scale-auto" type="button" aria-pressed="true" title="Tự co giãn trục giá">auto</button>
+              <button class="scale-button" id="scale-percent" type="button" aria-pressed="false" title="Thang phần trăm (%)">%</button>
+              <button class="scale-button" id="scale-log" type="button" aria-pressed="false" title="Thang logarit (Alt+L)">log</button>
+              <button class="scale-button is-active" id="scale-auto" type="button" aria-pressed="true" title="Tự động co giãn trục giá (Auto)">auto</button>
             </div>
           </figure>
 
           <div class="bottom-dock is-collapsed" id="bottom-dock" data-panel="closed">
+            <div class="dock-resizer" id="dock-resizer" role="separator" aria-orientation="horizontal" aria-label="Kéo để thay đổi chiều cao bảng dưới" title="Kéo để thay đổi chiều cao"></div>
             <div class="dock-tabs" role="group" aria-label="Bảng dữ liệu dưới biểu đồ">
-              <button class="dock-tab" id="dock-strategy-tab" type="button" data-dock-panel="strategy" aria-pressed="false" aria-controls="strategy-audit">
-                <span class="dock-dot turtle-fast-dot" aria-hidden="true"></span>Lệnh bot
-              </button>
               <button class="dock-tab" id="dock-keyvol-tab" type="button" data-dock-panel="keyvol" aria-pressed="false" aria-controls="keyvol-section">
-                <span class="dock-dot keyvol-dot" aria-hidden="true"></span>Key Volume
+                <span class="dock-dot keyvol-dot" aria-hidden="true"></span>
+                <span>FX Dream · Key Volume Tester</span>
+                <span class="dock-tab-badge" id="dock-keyvol-badge">0</span>
               </button>
               <button class="dock-tab" id="dock-journal-tab" type="button" data-dock-panel="journal" aria-pressed="false" aria-controls="journal-section">
-                <span class="dock-dot saved-dot" aria-hidden="true"></span>Lệnh mẫu
+                <span class="dock-dot saved-dot" aria-hidden="true"></span>
+                <span>Nhật ký Lệnh mẫu</span>
+                <span class="dock-tab-badge" id="dock-journal-badge">0</span>
               </button>
               <span class="dock-spacer"></span>
-              <span class="dock-hint">Chọn một lệnh trong bảng để xem riêng trên chart</span>
-              <button class="dock-collapse" type="button" data-dock-panel="closed" aria-label="Thu gọn bảng dữ liệu">
+              <span class="dock-hint">Nhấp một lệnh trong bảng để định vị &amp; soi bằng chứng trên chart</span>
+              <button class="dock-action-btn" id="dock-maximize" type="button" aria-label="Phóng to / thu nhỏ bảng dưới" title="Phóng to / Khôi phục">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 12v4h4M16 8V4h-4M4 16l5-5M16 4l-5 5" /></svg>
+              </button>
+              <button class="dock-collapse" type="button" data-dock-panel="closed" aria-label="Thu gọn bảng dữ liệu" title="Đóng bảng dưới">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4" /></svg>
               </button>
             </div>
 
-              <div class="dock-content">
-            <section class="strategy-audit-panel" id="strategy-audit" aria-labelledby="strategy-audit-title" aria-describedby="strategy-audit-note" hidden>
-              <header class="strategy-audit-header">
-                <div class="audit-heading">
-                  <span class="section-eyebrow">CURRENT BOT METHODS · READ ONLY</span>
-                  <h2 id="strategy-audit-title">Lệnh Turtle &amp; Fast trên BTCUSDT</h2>
-                  <p>Replay đúng engine 4h trong <span id="audit-range-label">120 ngày</span>; gồm entry đầu tiên, các unit pyramid và vị thế còn mở.</p>
-                </div>
+            <div class="dock-content" id="dock-content">
+              <section class="keyvol-panel" id="keyvol-section" data-keyvol-subtab="trades" aria-labelledby="keyvol-title" aria-describedby="keyvol-note" hidden>
+                <header class="keyvol-header">
+                  <div class="audit-heading">
+                    <span class="section-eyebrow">STRATEGY TESTER · KEY VOLUME M15</span>
+                    <h2 id="keyvol-title">Phễu tín hiệu &amp; Lệnh FX Dream trên BTCUSDT</h2>
+                    <p>Replay engine <code>key-volume.ts</code> trên nến M15 của <span id="keyvol-range-label">45 ngày</span> gần nhất.</p>
+                  </div>
+                  <div class="keyvol-subtabs" role="tablist" aria-label="Chế độ xem Strategy Tester">
+                    <button class="keyvol-subtab is-active" type="button" role="tab" data-keyvol-subtab="trades" aria-selected="true">Danh sách lệnh</button>
+                    <button class="keyvol-subtab" type="button" role="tab" data-keyvol-subtab="funnel" aria-selected="false">Phễu tín hiệu</button>
+                  </div>
+                  <dl class="audit-metrics" aria-label="Thống kê Key Volume">
+                    <div><dt>Tổng Key</dt><dd id="keyvol-total">—</dd></div>
+                    <div><dt>Chưa bị xuyên</dt><dd id="keyvol-unbroken-count">—</dd></div>
+                    <div><dt>Lệnh khớp</dt><dd id="keyvol-entry-count">—</dd></div>
+                  </dl>
+                </header>
 
-                <fieldset class="strategy-filters">
-                  <legend class="sr-only">Lọc theo phương pháp</legend>
-                  <button class="strategy-filter is-active" type="button" data-strategy-filter="all" aria-pressed="true">Tất cả</button>
-                  <button class="strategy-filter" type="button" data-strategy-filter="turtle" aria-pressed="false">
-                    <i class="turtle-filter-dot" aria-hidden="true"></i>Turtle
-                  </button>
-                  <button class="strategy-filter" type="button" data-strategy-filter="fast" aria-pressed="false">
-                    <i class="fast-filter-dot" aria-hidden="true"></i>Fast
-                  </button>
-                </fieldset>
+                <div class="keyvol-funnel-pane" id="keyvol-funnel-pane" hidden>
+                  <ol class="keyvol-funnel" id="keyvol-funnel" aria-label="Phễu từ key xuống lệnh vào"></ol>
+                  <p class="keyvol-funnel-detail" id="keyvol-funnel-detail" aria-live="polite">Nhấp một bậc để xem setup dừng lại ở cửa nào.</p>
 
-                <dl class="audit-metrics" aria-label="Thống kê lệnh của phương pháp">
-                  <div><dt>Unit</dt><dd id="audit-total">—</dd></div>
-                  <div><dt>Đang mở</dt><dd id="audit-open">—</dd></div>
-                  <div><dt>Net/MTM R</dt><dd id="audit-net-r">—</dd></div>
-                </dl>
-              </header>
-
-              <div class="strategy-configs" aria-label="Cấu hình phương pháp đang được replay">
-                <div>
-                  <span class="strategy-badge turtle-badge">TURTLE</span>
-                  <code id="turtle-config">Đang đọc cấu hình…</code>
-                </div>
-                <div>
-                  <span class="strategy-badge fast-badge">FAST</span>
-                  <code id="fast-config">Đang đọc cấu hình…</code>
-                </div>
-              </div>
-
-              <div class="strategy-table-wrap">
-                <table class="strategy-table">
-                  <caption class="sr-only" id="strategy-table-caption">Tất cả entry Turtle và Fast được replay trên BTCUSDT</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Thời gian</th>
-                      <th scope="col">Phương pháp</th>
-                      <th scope="col">Lệnh</th>
-                      <th scope="col">Entry / SL</th>
-                      <th scope="col">Exit / Kết quả</th>
-                      <th scope="col">Lý do vào lệnh</th>
-                      <th scope="col"><span class="sr-only">Thao tác</span></th>
-                    </tr>
-                  </thead>
-                  <tbody id="strategy-orders-body"></tbody>
-                </table>
-                <div class="strategy-empty" id="strategy-empty" role="status">
-                  <span class="loading-mark" aria-hidden="true"></span>
-                  <div>
-                    <strong>Đang replay Turtle và Fast…</strong>
-                    <p>Chỉ tính toán tín hiệu từ nến đã đóng; không khởi động bot và không gửi lệnh.</p>
+                  <div class="strategy-configs">
+                    <div>
+                      <span class="strategy-badge keyvol-badge">KEY VOL ENGINE</span>
+                      <code id="keyvol-config">Đang đọc cấu hình…</code>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <footer class="strategy-audit-note" id="strategy-audit-note">
-                <span aria-hidden="true">ⓘ</span>
-                Đây là lệnh mô phỏng theo đúng rule production trên Binance Futures 4h, không phải lịch sử fill thật của tài khoản. Trên chart, “TP REF” là mốc +2R để đọc vị thế; Turtle/Fast thực tế vẫn thoát bằng midpoint, Chandelier hoặc SL. “Đang mở” dùng giá nến mới nhất để tính MTM R.
-              </footer>
-            </section>
-
-            <section class="keyvol-panel" id="keyvol-section" aria-labelledby="keyvol-title" aria-describedby="keyvol-note" hidden>
-              <header class="keyvol-header">
-                <div class="audit-heading">
-                  <span class="section-eyebrow">KEY VOLUME DETECTOR · READ ONLY</span>
-                  <h2 id="keyvol-title">Key máy xác định trên BTCUSDT</h2>
-                  <p>Replay engine <code>key-volume.ts</code> trên nến 5m của <span id="keyvol-range-label">45 ngày</span> gần nhất.</p>
-                </div>
-                <dl class="audit-metrics" aria-label="Thống kê Key Volume">
-                  <div><dt>Key</dt><dd id="keyvol-total">—</dd></div>
-                  <div><dt>Chưa bị xuyên</dt><dd id="keyvol-unbroken-count">—</dd></div>
-                  <div><dt>Lệnh vào</dt><dd id="keyvol-entry-count">—</dd></div>
-                </dl>
-              </header>
-
-              <ol class="keyvol-funnel" id="keyvol-funnel" aria-label="Phễu từ key xuống lệnh vào"></ol>
-              <p class="keyvol-funnel-detail" id="keyvol-funnel-detail" aria-live="polite">Nhấp một bậc để xem setup chết ở cửa nào.</p>
-
-              <div class="strategy-configs">
-                <div>
-                  <span class="strategy-badge keyvol-badge">KEY VOL</span>
-                  <code id="keyvol-config">Đang đọc cấu hình…</code>
-                </div>
-              </div>
-
-              <div class="strategy-table-wrap">
-                <table class="strategy-table">
-                  <caption class="sr-only" id="keyvol-table-caption">Các lệnh Key Volume được replay</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Thời gian</th>
-                      <th scope="col">Lệnh</th>
-                      <th scope="col">Dấu hiệu vào</th>
-                      <th scope="col">Vào → SL</th>
-                      <th scope="col">Vì sao thoát</th>
-                      <th scope="col">Giữ</th>
-                      <th scope="col">Bốn chặng</th>
-                      <th scope="col">Kết quả</th>
-                    </tr>
-                  </thead>
-                  <tbody id="keyvol-body"></tbody>
-                </table>
-                <div class="strategy-empty" id="keyvol-empty" role="status">
-                  <span class="loading-mark" aria-hidden="true"></span>
-                  <div>
-                    <strong>Đang replay Key Volume…</strong>
-                    <p>Chỉ đọc; không khởi động bot và không gửi lệnh.</p>
+                <div class="strategy-table-wrap" id="keyvol-trades-pane">
+                  <table class="strategy-table">
+                    <caption class="sr-only" id="keyvol-table-caption">Các lệnh Key Volume được replay</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Thời gian</th>
+                        <th scope="col">Hướng</th>
+                        <th scope="col">Nhánh &amp; Tín hiệu</th>
+                        <th scope="col">Entry → SL</th>
+                        <th scope="col">Lý do thoát</th>
+                        <th scope="col">Thời gian giữ</th>
+                        <th scope="col">4 Chặng</th>
+                        <th scope="col">Kết quả R</th>
+                      </tr>
+                    </thead>
+                    <tbody id="keyvol-body"></tbody>
+                  </table>
+                  <div class="strategy-empty" id="keyvol-empty" role="status">
+                    <span class="loading-mark" aria-hidden="true"></span>
+                    <div>
+                      <strong>Đang replay Key Volume…</strong>
+                      <p>Chỉ đọc; không khởi động bot và không gửi lệnh.</p>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <footer class="strategy-audit-note" id="keyvol-note">
-                <span aria-hidden="true">ⓘ</span>
-                <span id="keyvol-note-text">Key ở đây do detector sinh ra, không phải key bạn tự vẽ.</span>
-              </footer>
-            </section>
+                <footer class="strategy-audit-note" id="keyvol-note">
+                  <span aria-hidden="true">ⓘ</span>
+                  <span id="keyvol-note-text">Key ở đây do detector sinh ra tự động từ đột biến Volume M15.</span>
+                </footer>
+              </section>
 
-            <section class="journal-panel" id="journal-section" aria-labelledby="journal-title" hidden>
-              <header class="journal-header">
-                <div>
-                  <span class="section-eyebrow">PLAYBOOK DATA</span>
-                  <h2 id="journal-title">Lệnh mẫu BTCUSDT đã lưu</h2>
-                </div>
-                <div class="journal-metrics" aria-label="Thống kê nhật ký">
-                  <div><span>Đã đóng</span><strong id="closed-count">0</strong></div>
-                  <div><span>Win rate</span><strong id="win-rate">—</strong></div>
-                  <div><span>Net R</span><strong id="net-r">0R</strong></div>
-                  <div><span>Expectancy</span><strong id="expectancy">—</strong></div>
-                </div>
-              </header>
-
-              <div class="orders-table-wrap">
-                <table class="orders-table">
-                  <caption class="sr-only">Các kế hoạch lệnh do người dùng lưu trên trình duyệt</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Vào lệnh</th>
-                      <th scope="col">Hướng</th>
-                      <th scope="col">Entry</th>
-                      <th scope="col">SL</th>
-                      <th scope="col">TP</th>
-                      <th scope="col">R:R</th>
-                      <th scope="col">Kết quả</th>
-                      <th scope="col"><span class="sr-only">Thao tác</span></th>
-                    </tr>
-                  </thead>
-                  <tbody id="orders-body"></tbody>
-                </table>
-                <div class="empty-journal" id="empty-journal">
-                  <span class="empty-icon" aria-hidden="true">
-                    <svg viewBox="0 0 36 36"><path d="M8 4h16l5 5v23H8zM24 4v6h5M13 17h11m-11 6h8" /></svg>
-                  </span>
+              <section class="journal-panel" id="journal-section" aria-labelledby="journal-title" hidden>
+                <header class="journal-header">
                   <div>
-                    <strong>Chưa có lệnh mẫu</strong>
-                    <p>Kéo Entry, SL, TP rồi lưu kế hoạch đầu tiên. Dữ liệu được giữ local và đồng bộ ra JSON.</p>
+                    <span class="section-eyebrow">PLAYBOOK JOURNAL</span>
+                    <h2 id="journal-title">Lệnh mẫu BTCUSDT đã lưu</h2>
+                  </div>
+                  <div class="journal-metrics" aria-label="Thống kê nhật ký">
+                    <div><span>Đã đóng</span><strong id="closed-count">0</strong></div>
+                    <div><span>Win rate</span><strong id="win-rate">—</strong></div>
+                    <div><span>Net R</span><strong id="net-r">0R</strong></div>
+                    <div><span>Expectancy</span><strong id="expectancy">—</strong></div>
+                  </div>
+                </header>
+
+                <div class="orders-table-wrap">
+                  <table class="orders-table">
+                    <caption class="sr-only">Các kế hoạch lệnh do người dùng lưu trên trình duyệt</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Thời gian Entry</th>
+                        <th scope="col">Hướng</th>
+                        <th scope="col">Entry</th>
+                        <th scope="col">Stop Loss</th>
+                        <th scope="col">Take Profit</th>
+                        <th scope="col">R:R</th>
+                        <th scope="col">Trạng thái / Kết quả</th>
+                        <th scope="col">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody id="orders-body"></tbody>
+                  </table>
+                  <div class="empty-journal" id="empty-journal">
+                    <span class="empty-icon" aria-hidden="true">
+                      <svg viewBox="0 0 36 36"><path d="M8 4h16l5 5v23H8zM24 4v6h5M13 17h11m-11 6h8" /></svg>
+                    </span>
+                    <div>
+                      <strong>Chưa có lệnh mẫu</strong>
+                      <p>Chọn công cụ Long/Short Position (phím L hoặc S) ở thanh bên trái, nhấp lên biểu đồ rồi lưu kế hoạch đầu tiên.</p>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </section>
-              </div>
+              </section>
+            </div>
           </div>
-        </div>
+        </main>
 
-        <aside class="tv-sidebar" aria-label="Bảng bên phải">
-          <div class="side-content">
-            <section class="watchlist" aria-labelledby="watchlist-title">
+        <aside class="tv-sidebar" id="tv-sidebar" aria-label="Bảng bên phải">
+          <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Kéo để thay đổi độ rộng bảng bên phải" title="Kéo để đổi độ rộng"></div>
+          <div class="side-content" id="side-content">
+            <section class="watchlist" id="watchlist-section" aria-labelledby="watchlist-title">
               <header class="side-head">
                 <h2 id="watchlist-title">Danh sách theo dõi</h2>
+                <button class="side-head-toggle" id="watchlist-toggle" type="button" aria-expanded="true" aria-label="Thu gọn hoặc mở rộng danh sách theo dõi" title="Thu gọn/mở rộng danh sách theo dõi">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+                </button>
               </header>
-              <div class="watchlist-cols" aria-hidden="true"><span>Mã</span><span>Giá</span><span>Đổi 24h</span><span>%</span></div>
-              <div class="watchlist-rows" id="watchlist">
-                <button class="watchlist-row" type="button" data-symbol="BTCUSDT" aria-pressed="true">
-                  <span class="watchlist-code"><span class="symbol-mark is-btc" aria-hidden="true">₿</span>BTCUSDT</span>
-                  <span data-field="last">—</span>
-                  <span data-field="change">—</span>
-                  <span data-field="pct">—</span>
-                </button>
-                <button class="watchlist-row" type="button" data-symbol="XAUUSDT" aria-pressed="false">
-                  <span class="watchlist-code"><span class="symbol-mark is-xau" aria-hidden="true">Au</span>XAUUSDT</span>
-                  <span data-field="last">—</span>
-                  <span data-field="change">—</span>
-                  <span data-field="pct">—</span>
-                </button>
+              <div class="watchlist-body" id="watchlist-body">
+                <div class="watchlist-cols" aria-hidden="true"><span>Mã</span><span>Giá cuối</span><span>Đổi 24h</span><span>%</span></div>
+                <div class="watchlist-rows" id="watchlist">
+                  <button class="watchlist-row is-active" type="button" data-symbol="BTCUSDT" aria-pressed="true">
+                    <span class="watchlist-code"><span class="symbol-mark is-btc" aria-hidden="true">₿</span>BTCUSDT</span>
+                    <span data-field="last">—</span>
+                    <span data-field="change">—</span>
+                    <span data-field="pct">—</span>
+                  </button>
+                  <button class="watchlist-row" type="button" data-symbol="XAUUSDT" aria-pressed="false">
+                    <span class="watchlist-code"><span class="symbol-mark is-xau" aria-hidden="true">Au</span>XAUUSDT</span>
+                    <span data-field="last">—</span>
+                    <span data-field="change">—</span>
+                    <span data-field="pct">—</span>
+                  </button>
+                </div>
               </div>
             </section>
 
-            <section class="side-view side-fxdream" data-side-panel="fxdream" data-fxdream-view="trades" aria-label="Lệnh FX Dream và bằng chứng">
+            <section class="side-view side-fxdream" data-side-panel="fxdream" data-fxdream-view="trades" aria-label="Lệnh của bot và bằng chứng">
               <nav class="fxdream-nav" role="tablist" aria-label="Chế độ xem FX Dream">
-                <button class="fxdream-nav-tab is-active" id="fxdream-tab-trades" type="button" role="tab" data-fxdream-tab="trades" aria-selected="true">
+                <button class="fxdream-nav-tab is-active" id="fxdream-tab-trades" type="button" role="tab" data-fxdream-tab="trades" aria-controls="fxdream-rail" aria-selected="true">
                   <span>Lệnh</span>
                   <span class="fxdream-tab-badge" id="fxdream-tab-trades-badge">—</span>
                 </button>
-                <button class="fxdream-nav-tab" id="fxdream-tab-evidence" type="button" role="tab" data-fxdream-tab="evidence" aria-selected="false">
+                <button class="fxdream-nav-tab" id="fxdream-tab-evidence" type="button" role="tab" data-fxdream-tab="evidence" aria-controls="evidence-card" aria-selected="false">
                   <span>Bằng chứng</span>
                   <span class="fxdream-tab-dot" id="fxdream-tab-evidence-dot" hidden></span>
                 </button>
-                <button class="fxdream-nav-tab" id="fxdream-tab-keyjudge" type="button" role="tab" data-fxdream-tab="keyjudge" aria-selected="false">
+                <button class="fxdream-nav-tab" id="fxdream-tab-keyjudge" type="button" role="tab" data-fxdream-tab="keyjudge" aria-controls="keyjudge-card" aria-selected="false">
                   <span>Chấm Key</span>
                   <span class="fxdream-tab-badge" id="fxdream-tab-keyjudge-badge">0</span>
                 </button>
               </nav>
 
-              <section class="fxdream-rail" id="fxdream-rail" aria-labelledby="fxdream-rail-title">
+              <section class="fxdream-rail" id="fxdream-rail" role="tabpanel" aria-labelledby="fxdream-tab-trades">
                 <header class="fxdream-rail-head">
                   <div class="fxdream-rail-title">
-                    <h2 id="fxdream-rail-title">Lệnh FX Dream</h2>
+                    <h2 id="fxdream-rail-title">Lệnh của bot</h2>
                     <span id="fxdream-count">— lệnh</span>
                   </div>
-                  <p>Nhấp một lệnh để mở phiếu bằng chứng và soi trên biểu đồ.</p>
+                  <p>Nhấp một lệnh để định vị trên chart và đọc phiếu bằng chứng 4 chặng.</p>
                   <fieldset class="fxdream-filters">
+                    <legend class="sr-only">Lọc lệnh theo bot</legend>
+                    <button class="fxdream-filter is-active" type="button" data-bot-filter="all" aria-pressed="true">Tất cả bot</button>
+                    <button class="fxdream-filter" type="button" data-bot-filter="c7" aria-pressed="false">Trend C7</button>
+                    <button class="fxdream-filter" type="button" data-bot-filter="fxdream" aria-pressed="false">FX Dream</button>
+                    <button class="fxdream-filter" type="button" data-bot-filter="real" aria-pressed="false" hidden>Lệnh thật</button>
+                  </fieldset>
+                  <fieldset class="fxdream-filters" id="fxdream-branch-filters" hidden>
                     <legend class="sr-only">Lọc lệnh FX Dream theo nhánh</legend>
                     <button class="fxdream-filter is-active" type="button" data-fxdream-filter="all" aria-pressed="true">Tất cả</button>
-                    <button class="fxdream-filter" type="button" data-fxdream-filter="key" aria-pressed="false">Có dùng key</button>
-                    <button class="fxdream-filter" type="button" data-fxdream-filter="sweep" aria-pressed="false">Nhánh quét</button>
+                    <button class="fxdream-filter" type="button" data-fxdream-filter="key" aria-pressed="false">Nhánh Key</button>
+                    <button class="fxdream-filter" type="button" data-fxdream-filter="sweep" aria-pressed="false">Nhánh Quét</button>
                   </fieldset>
                 </header>
                 <div class="fxdream-card-list" id="fxdream-card-list" role="list"></div>
@@ -464,12 +479,12 @@
                   Đang replay Key Volume…
                 </p>
                 <footer class="fxdream-rail-note">
-                  Số liệu là replay của một mô hình <b>chưa chứng minh được edge</b> — đọc như bản ghi quyết định, không phải thành tích.
+                  Trend C7 (cả khung đang xem) và FX Dream (45 ngày): bot chạy lại trên nến cũ, coi như bấm ✅ mọi kèo. Lệnh thật chỉ hiện trên máy chạy bot.
                 </footer>
               </section>
 
               <div class="side-evidence" id="side-evidence">
-                <section class="keyjudge-card is-empty" id="keyjudge-card" aria-labelledby="keyjudge-title" aria-live="polite">
+                <section class="keyjudge-card is-empty" id="keyjudge-card" role="tabpanel" aria-labelledby="keyjudge-title" aria-live="polite">
                   <header class="evidence-head">
                     <div class="evidence-head-left">
                       <button class="evidence-back-btn" id="keyjudge-back-btn" type="button" aria-label="Quay lại danh sách lệnh">
@@ -478,12 +493,12 @@
                       </button>
                       <div>
                         <span class="section-eyebrow">KEY LABELLING</span>
-                        <h3 id="keyjudge-title">Chấm key này</h3>
+                        <h3 id="keyjudge-title">Chấm mức Key</h3>
                       </div>
                     </div>
                     <button class="evidence-clear" id="keyjudge-clear" type="button" hidden aria-label="Bỏ chọn key">×</button>
                   </header>
-                  <p class="evidence-empty" id="keyjudge-empty">Nhấp vào một đường key trên chart để chấm nó đáng tin hay không. <strong id="keyjudge-progress">Chưa chấm key nào.</strong></p>
+                  <p class="evidence-empty" id="keyjudge-empty">Nhấp vào một đường Key màu xanh trên biểu đồ để chấm mức đó đáng tin hay nhiễu. <strong id="keyjudge-progress">Chưa chấm key nào.</strong></p>
                   <div class="keyjudge-body" id="keyjudge-body" hidden>
                     <p class="evidence-headline" id="keyjudge-headline"></p>
                     <dl class="keyjudge-facts" id="keyjudge-facts"></dl>
@@ -492,8 +507,8 @@
                       <button class="keyjudge-verdict is-trusted" type="button" data-key-verdict="trusted" aria-pressed="false">✓ Đáng tin</button>
                     </div>
                     <label class="keyjudge-note" for="keyjudge-note-input">
-                      <span>Vì sao? (tuỳ chọn — đây là thứ có giá trị nhất)</span>
-                      <textarea id="keyjudge-note-input" rows="4" maxlength="600" placeholder="VD: nến volume này là tin tức, giá không hề phản ứng lại; hoặc key thật nằm cao hơn 200 giá."></textarea>
+                      <span>Ghi chú lý do (lưu vào Playbook JSON)</span>
+                      <textarea id="keyjudge-note-input" rows="4" maxlength="600" placeholder="VD: Nến volume này là tin tức, giá không phản ứng; hoặc key thật nằm ở râu nến trên…"></textarea>
                     </label>
                     <div class="keyjudge-actions">
                       <button class="keyjudge-delete" id="keyjudge-delete" type="button" hidden>Xoá nhãn</button>
@@ -502,7 +517,7 @@
                   </div>
                 </section>
 
-                <section class="evidence-card is-empty" id="evidence-card" aria-labelledby="evidence-title" aria-live="polite">
+                <section class="evidence-card is-empty" id="evidence-card" role="tabpanel" aria-labelledby="evidence-title" aria-live="polite">
                   <header class="evidence-head">
                     <div class="evidence-head-left">
                       <button class="evidence-back-btn" id="evidence-back-btn" type="button" aria-label="Quay lại danh sách lệnh">
@@ -514,7 +529,7 @@
                     <span class="evidence-when" id="evidence-when"></span>
                     <button class="evidence-clear" id="evidence-clear" type="button" hidden aria-label="Bỏ chọn lệnh">×</button>
                   </header>
-                  <p class="evidence-empty" id="evidence-empty">Chọn một lệnh ở danh sách bên trái hoặc biểu đồ để đọc lại quyết định của nó.</p>
+                  <p class="evidence-empty" id="evidence-empty">Chọn một lệnh ở tab Lệnh hoặc trên biểu đồ để đọc lại các điều kiện vào lệnh.</p>
                   <div class="evidence-body" id="evidence-body" hidden>
                     <div class="evidence-verdict" id="evidence-identity" hidden>
                       <span class="evidence-side" id="evidence-side"></span>
@@ -523,13 +538,13 @@
                     </div>
                     <div class="evidence-chain" id="evidence-chain" hidden></div>
                     <dl class="evidence-facts" id="evidence-metrics" hidden>
-                      <div><dt>Rủi ro</dt><dd id="evidence-risk">—</dd></div>
-                      <div><dt>Dư địa</dt><dd id="evidence-room">—</dd></div>
+                      <div><dt>Rủi ro SL</dt><dd id="evidence-risk">—</dd></div>
+                      <div><dt>Dư địa TP</dt><dd id="evidence-room">—</dd></div>
                       <div><dt>Giữ lệnh</dt><dd id="evidence-hold">—</dd></div>
                     </dl>
                     <div class="evidence-ruler-slot" id="evidence-ruler-slot" hidden></div>
                     <div class="evidence-stages" id="evidence-list"></div>
-                    <p class="evidence-hint">Rê chuột một dòng để chart chỉ sáng đúng dấu hiệu đó · bấm để ghim lại.</p>
+                    <p class="evidence-hint">Rê chuột vào một điều kiện để làm sáng vùng tương ứng trên chart · nhấp để ghim.</p>
                   </div>
                 </section>
               </div>
@@ -553,15 +568,15 @@
                   <dd id="last-price">—</dd>
                 </div>
                 <div>
-                  <dt>24h</dt>
+                  <dt>Biến động 24h</dt>
                   <dd id="change-24h">—</dd>
                 </div>
                 <div>
-                  <dt>Cao 24h</dt>
+                  <dt>Cao nhất 24h</dt>
                   <dd id="high-24h">—</dd>
                 </div>
                 <div>
-                  <dt>Thấp 24h</dt>
+                  <dt>Thấp nhất 24h</dt>
                   <dd id="low-24h">—</dd>
                 </div>
                 <div>
@@ -569,174 +584,144 @@
                   <dd id="volume-24h">—</dd>
                 </div>
                 <div>
-                  <dt>Rổ bot</dt>
-                  <dd id="symbol-methods">Turtle + Fast</dd>
+                  <dt>Phương pháp</dt>
+                  <dd id="symbol-methods">FX Dream · M15</dd>
                 </div>
               </dl>
             </section>
 
             <section class="side-view planner" data-side-panel="plan" aria-labelledby="planner-title" hidden>
-            <header class="planner-header">
-              <div>
-                <span class="section-eyebrow">RISK PLANNER</span>
-                <h2 id="planner-title">Lập kế hoạch lệnh</h2>
-              </div>
-              <span class="local-save-badge">
-                <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 8V6a4 4 0 0 1 8 0v2m1 0H4v7h10z" /></svg>
-                Local + JSON
-              </span>
-            </header>
-            <section class="draft-positions" aria-labelledby="draft-positions-title">
-              <header>
-                <h3 id="draft-positions-title">Vị thế trên chart</h3>
-                <span id="draft-count">0 lệnh</span>
+              <header class="planner-header">
+                <div>
+                  <span class="section-eyebrow">POSITION &amp; RISK PLANNER</span>
+                  <h2 id="planner-title">Lập kế hoạch lệnh</h2>
+                </div>
+                <span class="local-save-badge">
+                  <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 8V6a4 4 0 0 1 8 0v2m1 0H4v7h10z" /></svg>
+                  Local + JSON
+                </span>
               </header>
-              <ul class="draft-order-list" id="draft-order-list" role="list"></ul>
-              <p class="draft-empty" id="draft-empty">Chọn Long/Short Position ở thanh công cụ bên trái, sau đó nhấp lên chart.</p>
-            </section>
+              <section class="draft-positions" aria-labelledby="draft-positions-title">
+                <header>
+                  <h3 id="draft-positions-title">Vị thế nháp trên chart</h3>
+                  <span id="draft-count">0 lệnh</span>
+                </header>
+                <ul class="draft-order-list" id="draft-order-list" role="list"></ul>
+                <p class="draft-empty" id="draft-empty">Chọn Long/Short Position (phím L / S) ở thanh công cụ bên trái, sau đó nhấp lên biểu đồ.</p>
+              </section>
 
-            <div class="plan-editor" id="plan-editor" hidden>
-            <div class="selected-position-label">
-              <span>Đang chỉnh</span>
-              <span class="selected-position-meta">
-                <strong id="selected-plan-label">—</strong>
-                <time id="selected-entry-time">—</time>
-              </span>
-            </div>
-
-            <div class="side-switch" aria-label="Đổi hướng của vị thế đang chọn">
-              <button class="side-button long-button is-active" type="button" data-side="long" aria-pressed="true">
-                <span class="side-arrow">↗</span> LONG
-              </button>
-              <button class="side-button short-button" type="button" data-side="short" aria-pressed="false">
-                <span class="side-arrow">↘</span> SHORT
-              </button>
-            </div>
-
-            <form id="order-form" novalidate>
-              <fieldset class="price-fields">
-                <legend class="sr-only">Các mức giá của kế hoạch</legend>
-                <label class="price-field entry-field" for="entry-price">
-                  <span><i aria-hidden="true"></i>Entry</span>
-                  <span class="input-shell"><input id="entry-price" name="entry" type="number" inputmode="decimal" step="0.1" /><em data-price-unit>USDT</em></span>
-                </label>
-                <label class="price-field sl-field" for="sl-price">
-                  <span><i aria-hidden="true"></i>Stop Loss</span>
-                  <span class="input-shell"><input id="sl-price" name="sl" type="number" inputmode="decimal" step="0.1" /><em data-price-unit>USDT</em></span>
-                </label>
-                <label class="price-field tp-field" for="tp-price">
-                  <span><i aria-hidden="true"></i>Take Profit</span>
-                  <span class="input-shell"><input id="tp-price" name="tp" type="number" inputmode="decimal" step="0.1" /><em data-price-unit>USDT</em></span>
-                </label>
-              </fieldset>
-
-              <div class="r-summary" aria-live="polite">
-                <div class="r-summary-head">
-                  <div>
-                    <span>Reward / Risk</span>
-                    <strong id="rr-value">1 : —</strong>
-                  </div>
-                  <div class="projected-r">
-                    <span>Nếu chạm TP</span>
-                    <strong id="reward-r">—</strong>
-                  </div>
+              <div class="plan-editor" id="plan-editor" hidden>
+                <div class="selected-position-label">
+                  <span>Đang chỉnh</span>
+                  <span class="selected-position-meta">
+                    <strong id="selected-plan-label">—</strong>
+                    <time id="selected-entry-time">—</time>
+                  </span>
                 </div>
-                <div class="r-track" aria-hidden="true">
-                  <span class="risk-segment"><i></i></span>
-                  <span class="reward-segment" id="reward-segment"><i></i></span>
-                  <b class="entry-node">E</b>
+
+                <div class="side-switch" aria-label="Đổi hướng của vị thế đang chọn">
+                  <button class="side-button long-button is-active" type="button" data-side="long" aria-pressed="true">
+                    <span class="side-arrow">↗</span> LONG
+                  </button>
+                  <button class="side-button short-button" type="button" data-side="short" aria-pressed="false">
+                    <span class="side-arrow">↘</span> SHORT
+                  </button>
                 </div>
-                <div class="r-breakdown">
-                  <div>
-                    <span class="loss-label">Dính SL</span>
-                    <strong>−1.00R</strong>
-                    <em id="risk-percent">—</em>
+
+                <form id="order-form" novalidate>
+                  <fieldset class="price-fields">
+                    <legend class="sr-only">Các mức giá của kế hoạch</legend>
+                    <label class="price-field entry-field" for="entry-price">
+                      <span><i aria-hidden="true"></i>Entry Price</span>
+                      <span class="input-shell"><input id="entry-price" name="entry" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /><em data-price-unit>USDT</em></span>
+                    </label>
+                    <label class="price-field tp-field" for="tp-price">
+                      <span><i aria-hidden="true"></i>Take Profit</span>
+                      <span class="input-shell"><input id="tp-price" name="tp" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /><em data-price-unit>USDT</em></span>
+                    </label>
+                    <label class="price-field sl-field" for="sl-price">
+                      <span><i aria-hidden="true"></i>Stop Loss</span>
+                      <span class="input-shell"><input id="sl-price" name="sl" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" /><em data-price-unit>USDT</em></span>
+                    </label>
+                  </fieldset>
+
+                  <div class="r-summary" aria-live="polite">
+                    <div class="r-summary-head">
+                      <div>
+                        <span>Reward / Risk</span>
+                        <strong id="rr-value">1 : —</strong>
+                      </div>
+                      <div class="projected-r">
+                        <span>Mục tiêu R</span>
+                        <strong id="reward-r">—</strong>
+                      </div>
+                    </div>
+                    <div class="r-track" aria-hidden="true">
+                      <span class="risk-segment"><i></i></span>
+                      <span class="reward-segment" id="reward-segment"><i></i></span>
+                      <b class="entry-node">E</b>
+                    </div>
+                    <div class="r-breakdown">
+                      <div>
+                        <span class="loss-label">Chạm SL</span>
+                        <strong>−1.00R</strong>
+                        <em id="risk-percent">—</em>
+                      </div>
+                      <div>
+                        <span class="win-label">Chạm TP</span>
+                        <strong id="reward-r-secondary">—</strong>
+                        <em id="reward-percent">—</em>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <span class="win-label">Chạm TP</span>
-                    <strong id="reward-r-secondary">—</strong>
-                    <em id="reward-percent">—</em>
-                  </div>
-                </div>
+
+                  <p class="validation-message" id="validation-message" aria-live="polite"></p>
+
+                  <label class="note-field" for="trade-note">
+                    <span>Luận điểm / setup <em>tuỳ chọn</em></span>
+                    <textarea id="trade-note" name="note" rows="2" maxlength="180" placeholder="VD: Quét thanh khoản + reclaim vùng Key Volume lớn…"></textarea>
+                  </label>
+
+                  <button class="save-order-button" id="save-order" type="submit">
+                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>
+                    Lưu vào Nhật ký Lệnh mẫu
+                    <span id="save-reward-preview">—</span>
+                  </button>
+                  <button class="reset-plan-button" id="reset-plan" type="button">Đặt lại quanh giá thị trường hiện tại</button>
+                </form>
               </div>
 
-              <p class="validation-message" id="validation-message" aria-live="polite"></p>
+              <section class="method-card" id="method-card" aria-labelledby="method-title">
+                <div class="method-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M5 18V9m7 9V5m7 13v-6M3 20h18" /></svg>
+                </div>
+                <div>
+                  <span class="section-eyebrow">METHOD LAB</span>
+                  <h3 id="method-title">Kỳ vọng mẫu lệnh</h3>
+                  <p id="method-insight">Hãy lưu kế hoạch và đánh dấu TP/SL. Sau một mẫu lệnh đủ lớn, khu vực này sẽ so sánh kỳ vọng R và hướng giao dịch.</p>
+                </div>
+              </section>
 
-              <label class="note-field" for="trade-note">
-                <span>Luận điểm / setup <em>không bắt buộc</em></span>
-                <textarea id="trade-note" name="note" rows="2" maxlength="180" placeholder="VD: quét thanh khoản + reclaim vùng volume lớn"></textarea>
-              </label>
-
-              <button class="save-order-button" id="save-order" type="submit">
-                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>
-                Lưu lệnh đang chọn
-                <span id="save-reward-preview">—</span>
-              </button>
-              <button class="reset-plan-button" id="reset-plan" type="button">Đặt lại quanh giá hiện tại</button>
-            </form>
-            </div>
-
-            <section class="method-card" id="method-card" aria-labelledby="method-title">
-              <div class="method-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24"><path d="M5 18V9m7 9V5m7 13v-6M3 20h18" /></svg>
-              </div>
-              <div>
-                <span class="section-eyebrow">METHOD LAB</span>
-                <h3 id="method-title">Dữ liệu sẽ nói gì?</h3>
-                <p id="method-insight">Hãy lưu kế hoạch và đánh dấu TP/SL. Sau một mẫu lệnh đủ lớn, khu vực này sẽ so sánh kỳ vọng R và hướng giao dịch.</p>
-              </div>
-            </section>
-
-            <p class="planner-footnote">
-              Đây là công cụ lập kế hoạch, không gửi lệnh lên Binance. Mỗi SL được chuẩn hóa thành <strong>−1R</strong> để so sánh các setup công bằng.
-            </p>
+              <p class="planner-footnote">
+                Công cụ lập kế hoạch trên biểu đồ, không gửi lệnh lên sàn. Mỗi SL được chuẩn hóa thành <strong>−1R</strong> để đánh giá setup khách quan.
+              </p>
             </section>
           </div>
 
-          <nav class="side-strip" aria-label="Chuyển bảng bên phải">
-            <button class="side-strip-button is-active" type="button" data-side-view="fxdream" aria-pressed="true" aria-label="Lệnh FX Dream và bằng chứng" title="Lệnh FX Dream và bằng chứng">
+          <nav class="side-strip" aria-label="Thanh công cụ bên phải">
+            <button class="side-strip-button is-active" type="button" data-side-view="fxdream" aria-pressed="true" aria-label="Lệnh của bot và bằng chứng" title="Lệnh của bot & Bằng chứng (Nhấp lại để thu gọn)">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 7h2.5m2.5 0H10m2.5 0H15m2.5 0h.01M4 17v-5m4 5V9m4 8v-3m4 3v-6" /></svg>
             </button>
-            <button class="side-strip-button" type="button" data-side-view="detail" aria-pressed="false" aria-label="Chi tiết mã" title="Chi tiết mã">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 6v5m0-7.5v.01" /></svg>
-            </button>
-            <button class="side-strip-button" type="button" data-side-view="plan" aria-pressed="false" aria-label="Lập kế hoạch lệnh" title="Lập kế hoạch lệnh">
+            <button class="side-strip-button" type="button" data-side-view="plan" aria-pressed="false" aria-label="Lập kế hoạch lệnh" title="Lập kế hoạch vị thế (Nhấp lại để thu gọn)">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h12v13H4zM7 7.5h6m-6 3h6m-6 3h4" /></svg>
+            </button>
+            <button class="side-strip-button" type="button" data-side-view="detail" aria-pressed="false" aria-label="Chi tiết mã" title="Thông tin thị trường 24h (Nhấp lại để thu gọn)">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zm0 6v5m0-7.5v.01" /></svg>
             </button>
           </nav>
         </aside>
       </div>
     </div>
-
-    <dialog class="feedback-dialog" id="feedback-dialog" aria-labelledby="feedback-title">
-      <form id="feedback-form" action="/api/playbook" method="post">
-        <header class="feedback-header">
-          <div>
-            <span class="section-eyebrow">USER REVIEW · BOT ORDER</span>
-            <h2 id="feedback-title">Góp ý của người dùng</h2>
-          </div>
-          <button class="feedback-close" id="feedback-close" type="button" aria-label="Đóng hộp góp ý">×</button>
-        </header>
-        <p class="feedback-trade-summary" id="feedback-trade-summary"></p>
-        <input id="feedback-trade-id" name="tradeId" type="hidden" />
-        <fieldset class="feedback-verdicts">
-          <legend>Người dùng đánh giá quyết định vào lệnh</legend>
-          <label><input type="radio" name="verdict" value="approved" required /><span>✓ Đúng phương pháp</span></label>
-          <label><input type="radio" name="verdict" value="review" /><span>! Cần xem lại</span></label>
-          <label><input type="radio" name="verdict" value="rejected" /><span>× Không nên vào</span></label>
-        </fieldset>
-        <label class="feedback-note" for="feedback-note">
-          <span>Góp ý / ngữ cảnh bổ sung</span>
-          <textarea id="feedback-note" name="note" rows="4" maxlength="800" placeholder="VD: breakout đúng nhưng entry gần kháng cự tuần; cần chờ retest…"></textarea>
-        </label>
-        <footer class="feedback-actions">
-          <button class="feedback-delete" id="feedback-delete" type="button">Xóa góp ý</button>
-          <span></span>
-          <button class="feedback-cancel" id="feedback-cancel" type="button">Hủy</button>
-          <button class="feedback-save" type="submit">Lưu góp ý người dùng + JSON</button>
-        </footer>
-      </form>
-    </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </body>

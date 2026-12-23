@@ -136,8 +136,10 @@ const server = http.createServer(async (req, res) => {
     const q = new URL(req.url, `http://127.0.0.1:${PORT}`);
     const days = Math.min(400, Math.max(30, parseInt(q.searchParams.get("days") ?? "120", 10) || 120));
     const symbol = (q.searchParams.get("symbol") ?? "btcusdt").trim().toLowerCase();
+    // Cổng này mở cả ra mạng ngoài, nên lệnh thật chỉ trả cho chính máy này (hoặc qua SSH tunnel) như dashboard.
+    const realTrades = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
     try {
-      const payload = await buildChartPayload(days, symbol);
+      const payload = await buildChartPayload(days, symbol, { realTrades });
       sendJson(res, 200, payload);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);

@@ -21,13 +21,12 @@ const CHART_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
 });
 const CHART_TICK_MARK = { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 };
 const ORDER_OVERLAY = 1;
-const STRATEGY_OVERLAY = 2;
 const DRAWING_OVERLAY = 4;
 const KEYVOL_OVERLAY = 8;
 const EVIDENCE_OVERLAY = 16;
-const ALL_OVERLAYS = ORDER_OVERLAY | STRATEGY_OVERLAY | DRAWING_OVERLAY | KEYVOL_OVERLAY | EVIDENCE_OVERLAY;
+const ALL_OVERLAYS = ORDER_OVERLAY | DRAWING_OVERLAY | KEYVOL_OVERLAY | EVIDENCE_OVERLAY;
 // Cùng màu với --green/--red/--blue/--amber và màu nguồn của .readonly-position-tool.
-const AXIS_LEVEL_COLORS = { tp: "#089981", sl: "#f23645", entry: "#2962ff", turtle: "#f3ba63", fast: "#a98bff" };
+const AXIS_LEVEL_COLORS = { tp: "#089981", sl: "#f23645", entry: "#2962ff" };
 // Bảng màu nến/volume kiểu TradingView — cùng giá trị với --green/--red trong styles.css.
 const CANDLE_UP = "#089981";
 const CANDLE_DOWN = "#f23645";
@@ -65,7 +64,14 @@ const FXDREAM_BRANCH_META = {
   "volume-reversal": { tag: "KEY + HỘP · RETEST", cls: "is-key", usesKey: true },
   "key-trap": { tag: "KEY · TRAP QUAY VỀ", cls: "is-key", usesKey: true },
   "key-lower-high": { tag: "KEY · ĐỈNH THẤP DẦN · LỆNH CHỜ", cls: "is-key", usesKey: true },
+  "event-key": { tag: "KEY · TIN FOMC/CPI/NFP", cls: "is-key", usesKey: true },
+  "trend-c7": { tag: "TREND C7", cls: "is-trend", usesKey: false },
 };
+
+function fxdreamBranchMeta(entry) {
+  const meta = FXDREAM_BRANCH_META[entry.branch] || { tag: entry.branch, cls: "", usesKey: false };
+  return entry.real ? { ...meta, tag: `LỆNH THẬT · ${meta.tag}`, cls: `${meta.cls} is-real` } : meta;
+}
 
 /** Trần dư địa vẽ được trên thước R; vượt trần thì nén về mép + dấu ngắt "≫". */
 const FXDREAM_RULER_MAX_R = 6;
@@ -186,12 +192,11 @@ const FXDREAM_FUNNEL_STAGES = [
   },
 ];
 
-/** Năm lớp SVG thật đang xếp chồng trên chart, theo đúng thứ tự z-index trong CSS. */
+/** Năm lớp hiển thị đang xếp chồng trên chart, theo đúng thứ tự z-index trong CSS. */
 const CHART_LAYER_DEFS = [
   { key: "position", label: "Vị thế đang chọn", hint: "vùng vị thế · chỉ ghi số R" },
   { key: "keys", label: "Vùng key volume", hint: "đường key và nhãn ×volume" },
   { key: "evidence", label: "Soi bằng chứng", hint: "sáng lên khi rê chuột ở bảng phải" },
-  { key: "context", label: "Ngữ cảnh Turtle/Fast", hint: "kênh breakout của sổ bot khác" },
   { key: "draw", label: "Hình vẽ tay", hint: "vùng phản ứng và đường tự vẽ" },
   { key: "rsi", label: "RSI 14", hint: "RSI Wilder dưới volume · mốc 30/70" },
 ];
@@ -209,27 +214,34 @@ const FEEDBACK_LABELS = {
 };
 
 const dom = {
+  appShell: document.querySelector(".app-shell"),
   chart: document.querySelector("#price-chart"),
   chartWrap: document.querySelector("#chart-wrap"),
   chartLoading: document.querySelector("#chart-loading"),
-  strategyContextLayer: document.querySelector("#strategy-context-layer"),
   drawingLayer: document.querySelector("#drawing-layer"),
   positionPlacementLayer: document.querySelector("#position-placement-layer"),
   positionPlacementHint: document.querySelector("#position-placement-hint"),
   positionPlacementTitle: document.querySelector("#position-placement-title"),
   chartViewButtons: [...document.querySelectorAll("[data-chart-view]")],
+  chartStyleButtons: [...document.querySelectorAll("[data-chart-style]")],
   chartViewSummary: document.querySelector("#chart-view-summary"),
   bottomDock: document.querySelector("#bottom-dock"),
+  dockResizer: document.querySelector("#dock-resizer"),
+  dockMaximize: document.querySelector("#dock-maximize"),
+  dockKeyvolBadge: document.querySelector("#dock-keyvol-badge"),
+  dockJournalBadge: document.querySelector("#dock-journal-badge"),
   dockPanelButtons: [...document.querySelectorAll(".dock-tab[data-dock-panel]")],
   dockControls: [...document.querySelectorAll("[data-dock-panel]")],
-  strategyPanel: document.querySelector("#strategy-audit"),
   journalPanel: document.querySelector("#journal-section"),
   drawingModeButtons: [...document.querySelectorAll("[data-drawing-mode]")],
+  toggleMagnet: document.querySelector("#toggle-magnet"),
+  toggleHideDrawings: document.querySelector("#toggle-hide-drawings"),
   deleteDrawing: document.querySelector("#delete-drawing"),
   drawingCount: document.querySelector("#drawing-count"),
   sourceState: document.querySelector("#source-state"),
   sourceLabel: document.querySelector("#source-label"),
   sourceDetail: document.querySelector("#source-detail"),
+  statusbarCandleInfo: document.querySelector("#statusbar-candle-info"),
   reloadChart: document.querySelector("#reload-chart"),
   fitChart: document.querySelector("#fit-chart"),
   historyButtons: [...document.querySelectorAll("[data-history-days]")],
@@ -241,6 +253,9 @@ const dom = {
   symbolSearch: document.querySelector("#symbol-search"),
   symbolOptions: [...document.querySelectorAll(".symbol-option[data-symbol]")],
   symbolMenuEmpty: document.querySelector("#symbol-menu-empty"),
+  sidebarResizer: document.querySelector("#sidebar-resizer"),
+  watchlistSection: document.querySelector("#watchlist-section"),
+  watchlistToggle: document.querySelector("#watchlist-toggle"),
   watchlistRows: [...document.querySelectorAll(".watchlist-row[data-symbol]")],
   sideViewButtons: [...document.querySelectorAll("[data-side-view]")],
   sidePanels: [...document.querySelectorAll("[data-side-panel]")],
@@ -251,9 +266,15 @@ const dom = {
   scaleAuto: document.querySelector("#scale-auto"),
   scaleLog: document.querySelector("#scale-log"),
   scalePercent: document.querySelector("#scale-percent"),
+  chartLegend: document.querySelector(".chart-legend"),
+  legendCollapseBtn: document.querySelector("#legend-collapse-btn"),
   legendMark: document.querySelector("#legend-mark"),
   legendChange: document.querySelector("#legend-change"),
+  legendCountdown: document.querySelector("#legend-countdown"),
   legendOhlc: document.querySelector(".legend-ohlc"),
+  rsiToggleBtn: document.querySelector("#rsi-toggle-btn"),
+  rsiPaneDivider: document.querySelector("#rsi-pane-divider"),
+  rsiPaneVal: document.querySelector("#rsi-pane-val"),
   symbolMethods: document.querySelector("#symbol-methods"),
   coinAvatar: document.querySelector("#coin-avatar"),
   instrumentType: document.querySelector("#instrument-type"),
@@ -275,19 +296,7 @@ const dom = {
   legendRsiWrap: document.querySelector(".legend-rsi"),
   legendSymbol: document.querySelector("#legend-symbol"),
   chartLoadingText: document.querySelector("#chart-loading-text"),
-  strategyAuditTitle: document.querySelector("#strategy-audit-title"),
-  strategyTableCaption: document.querySelector("#strategy-table-caption"),
   journalTitle: document.querySelector("#journal-title"),
-  strategyAuditNote: document.querySelector("#strategy-audit-note"),
-  strategyBody: document.querySelector("#strategy-orders-body"),
-  strategyEmpty: document.querySelector("#strategy-empty"),
-  strategyFilterButtons: [...document.querySelectorAll("[data-strategy-filter]")],
-  turtleConfig: document.querySelector("#turtle-config"),
-  fastConfig: document.querySelector("#fast-config"),
-  auditTotal: document.querySelector("#audit-total"),
-  auditOpen: document.querySelector("#audit-open"),
-  auditNetR: document.querySelector("#audit-net-r"),
-  auditRangeLabel: document.querySelector("#audit-range-label"),
   orderForm: document.querySelector("#order-form"),
   entryInput: document.querySelector("#entry-price"),
   slInput: document.querySelector("#sl-price"),
@@ -322,14 +331,6 @@ const dom = {
   expectancy: document.querySelector("#expectancy"),
   methodInsight: document.querySelector("#method-insight"),
   toast: document.querySelector("#toast"),
-  feedbackDialog: document.querySelector("#feedback-dialog"),
-  feedbackForm: document.querySelector("#feedback-form"),
-  feedbackTradeSummary: document.querySelector("#feedback-trade-summary"),
-  feedbackTradeId: document.querySelector("#feedback-trade-id"),
-  feedbackNote: document.querySelector("#feedback-note"),
-  feedbackDelete: document.querySelector("#feedback-delete"),
-  feedbackClose: document.querySelector("#feedback-close"),
-  feedbackCancel: document.querySelector("#feedback-cancel"),
   keyvolLayer: document.querySelector("#keyvol-layer"),
   evidenceLayer: document.querySelector("#evidence-layer"),
   keyvolPanel: document.querySelector("#keyvol-section"),
@@ -338,6 +339,9 @@ const dom = {
   keyvolMinRatio: document.querySelector("#keyvol-min-ratio"),
   keyvolMinRatioOut: document.querySelector("#keyvol-min-ratio-out"),
   keyvolUnbroken: document.querySelector("#keyvol-unbroken"),
+  keyvolSettingsWrap: document.querySelector("#keyvol-settings-wrap"),
+  keyvolSettingsBtn: document.querySelector("#keyvol-settings-btn"),
+  keyvolSettingsPopover: document.querySelector("#keyvol-settings-popover"),
   keyvolCount: document.querySelector("#keyvol-count"),
   keyvolBody: document.querySelector("#keyvol-body"),
   keyvolEmpty: document.querySelector("#keyvol-empty"),
@@ -373,6 +377,8 @@ const dom = {
   fxdreamRailEmpty: document.querySelector("#fxdream-rail-empty"),
   fxdreamCount: document.querySelector("#fxdream-count"),
   fxdreamFilterButtons: [...document.querySelectorAll("[data-fxdream-filter]")],
+  fxdreamBranchFilters: document.querySelector("#fxdream-branch-filters"),
+  botFilterButtons: [...document.querySelectorAll("[data-bot-filter]")],
   keyvolFunnelDetail: document.querySelector("#keyvol-funnel-detail"),
   layerMenu: document.querySelector("#layer-menu"),
   layerMenuButton: document.querySelector("#layer-menu-button"),
@@ -392,23 +398,26 @@ const dom = {
   evidenceBackBtn: document.querySelector("#evidence-back-btn"),
   keyjudgeBackBtn: document.querySelector("#keyjudge-back-btn"),
   evidenceRulerSlot: document.querySelector("#evidence-ruler-slot"),
+  keyvolSubTabs: [...document.querySelectorAll(".keyvol-subtab[data-keyvol-subtab]")],
+  keyvolFunnelPane: document.querySelector("#keyvol-funnel-pane"),
+  keyvolTradesPane: document.querySelector("#keyvol-trades-pane"),
 };
 
 const state = {
   chart: null,
   candleSeries: null,
+  priceLineSeries: null,
   volumeSeries: null,
   rsiSeries: null,
+  candleMarkers: null,
+  lineMarkers: null,
+  rsiData: [],
+  chartStyle: "candles",
   candles: [],
   candleIndexByTime: new Map(),
   volumeByTime: new Map(),
   rsiByTime: new Map(),
   axisPriceLines: new Map(),
-  strategyTrades: [],
-  strategyFilter: "all",
-  strategyAuditLoaded: false,
-  activeMethods: ["turtle", "fast"],
-  botUniverse: [],
   marketMeta: { venue: "BINANCE", sourceLabel: "Binance Futures · 15m", instrumentType: "PERP", volumeUnit: "USDT" },
   userFeedback: [],
   symbol: "BTCUSDT",
@@ -421,9 +430,13 @@ const state = {
   dockPanel: "closed",
   drawings: [],
   drawingMode: "select",
+  magnetMode: false,
   selectedDrawingId: null,
   drawingDraft: null,
+  drawingEdit: null,
   suppressDrawingClick: false,
+  undoStack: [],
+  redoStack: [],
   plansInitialized: false,
   orders: [],
   dragging: null,
@@ -448,12 +461,22 @@ const state = {
   selectedKeyId: null,
   keyNoteTimer: null,
   fxdreamFilter: "all",
+  /** Lệnh Trend C7, nhánh tin của FX Dream và lệnh thật; lệnh Key Volume nằm ở `keyVolume.entries`. */
+  botTrades: [],
+  botFilter: "all",
   funnelStage: FXDREAM_FUNNEL_STAGES.length - 1,
-  chartLayers: { position: true, keys: true, evidence: true, context: true, draw: true, rsi: true },
+  chartLayers: { position: true, keys: true, evidence: true, draw: true, rsi: true },
   layerMenuOpen: false,
+  keyvolSettingsOpen: false,
   symbolMenuOpen: false,
   sideView: "fxdream",
   fxdreamSubView: "trades",
+  keyvolSubTab: "trades",
+  symbolHighlightIndex: -1,
+  isHoveringHistory: false,
+  liveWs: null,
+  liveWsTimer: null,
+  liveWsReloadTimer: null,
   tickers: new Map(),
 };
 
@@ -464,12 +487,117 @@ function scheduleOverlayRender(mask = ALL_OVERLAYS) {
     const pendingMask = state.overlayMask;
     state.overlayFrame = null;
     state.overlayMask = 0;
+    syncRsiDividerPosition();
     if (pendingMask & ORDER_OVERLAY) renderOrderLevels();
-    if (pendingMask & STRATEGY_OVERLAY) renderStrategyContexts();
     if (pendingMask & DRAWING_OVERLAY) renderDrawings();
     if (pendingMask & KEYVOL_OVERLAY) renderKeyVolumeLayer();
     if (pendingMask & EVIDENCE_OVERLAY) renderEvidenceHighlight();
   });
+}
+
+function mainPaneHeight() {
+  const paneH = state.chart?.panes?.()[0]?.getHeight?.();
+  if (Number.isFinite(paneH) && paneH > 40) return paneH;
+  const fallback = Math.max(120, (dom.chartWrap?.clientHeight || 400) - 28);
+  return state.chartLayers.rsi ? fallback * 0.78 : fallback;
+}
+
+function parsePriceInput(raw) {
+  const cleaned = String(raw ?? "").trim().replace(/\s+/g, "");
+  if (!cleaned) return NaN;
+  const normalized = cleaned.includes(",") && !cleaned.includes(".")
+    ? cleaned.replace(",", ".")
+    : cleaned.replaceAll(",", "");
+  return Number.parseFloat(normalized);
+}
+
+function snapPriceWithMagnet(price, timeMs, pointerY) {
+  if (!state.magnetMode || !state.candles.length || !state.candleSeries || !Number.isFinite(price)) {
+    return roundPrice(price);
+  }
+  const idx = Math.max(0, Math.min(state.candles.length - 1, Math.round(candleLogicalAt(timeMs))));
+  const candle = state.candles[idx];
+  if (!candle) return roundPrice(price);
+  const candidates = [candle.o, candle.h, candle.l, candle.c].filter(Number.isFinite);
+  if (!candidates.length) return roundPrice(price);
+  let best = candidates[0];
+  let bestDist = Infinity;
+  for (const level of candidates) {
+    const coord = state.candleSeries.priceToCoordinate(level);
+    const dist = Number.isFinite(coord) && Number.isFinite(pointerY)
+      ? Math.abs(coord - pointerY)
+      : Math.abs(level - price);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = level;
+    }
+  }
+  if (Number.isFinite(pointerY) && bestDist > 28) return roundPrice(price);
+  return roundPrice(best);
+}
+
+function setMagnetMode(enabled, { notify = false } = {}) {
+  state.magnetMode = Boolean(enabled);
+  if (dom.toggleMagnet) {
+    dom.toggleMagnet.classList.toggle("is-active", state.magnetMode);
+    dom.toggleMagnet.setAttribute("aria-pressed", String(state.magnetMode));
+  }
+  if (notify) showToast(state.magnetMode ? "Đã bật Nam châm hút OHLC (M)." : "Đã tắt Nam châm hút OHLC.");
+}
+
+function setKeyvolSettingsOpen(open) {
+  state.keyvolSettingsOpen = Boolean(open);
+  if (dom.keyvolSettingsPopover) dom.keyvolSettingsPopover.hidden = !state.keyvolSettingsOpen;
+  dom.keyvolSettingsBtn?.setAttribute("aria-expanded", String(state.keyvolSettingsOpen));
+}
+
+function captureWorkspaceSnapshot() {
+  return {
+    drawings: state.drawings.map((d) => ({ ...d })),
+    plans: state.plans.map((p) => ({ ...p })),
+    selectedDrawingId: state.selectedDrawingId,
+    selectedPlanId: state.selectedPlanId,
+  };
+}
+
+function pushUndoSnapshot(snapshot = captureWorkspaceSnapshot()) {
+  state.undoStack.push(snapshot);
+  if (state.undoStack.length > 40) state.undoStack.shift();
+  state.redoStack.length = 0;
+}
+
+function restoreWorkspaceSnapshot(snapshot) {
+  state.drawings = snapshot.drawings.map((d) => ({ ...d }));
+  state.plans = snapshot.plans.map((p) => ({ ...p }));
+  state.selectedDrawingId = snapshot.selectedDrawingId;
+  state.selectedPlanId = snapshot.selectedPlanId;
+  if (state.selectedPlanId && state.chartView === "clean") state.chartView = "selected";
+  persistDrawings();
+  persistDraftPlans();
+  renderDraftPlans();
+  renderDrawings();
+  syncPlanInputs();
+  updatePlanVisuals();
+}
+
+function undoWorkspaceAction() {
+  if (!state.undoStack.length) {
+    showToast("Không còn thao tác để hoàn tác.");
+    return;
+  }
+  state.redoStack.push(captureWorkspaceSnapshot());
+  restoreWorkspaceSnapshot(state.undoStack.pop());
+  showToast("Đã hoàn tác thao tác gần nhất.");
+}
+
+function redoWorkspaceAction() {
+  if (!state.redoStack.length) {
+    showToast("Không còn thao tác để làm lại.");
+    return;
+  }
+  state.undoStack.push(captureWorkspaceSnapshot());
+  restoreWorkspaceSnapshot(state.redoStack.pop());
+  showToast("Đã làm lại thao tác.");
 }
 
 function scopedStorageKey(baseKey) {
@@ -550,7 +678,6 @@ async function hydrateFromPlaybookFile() {
     if (!state.userFeedback.length && Array.isArray(document_.userFeedback) && document_.userFeedback.length) {
       state.userFeedback = document_.userFeedback.filter((item) => item?.key && FEEDBACK_LABELS[item.verdict]);
       persistUserFeedback();
-      renderStrategyAudit();
     }
     if (!state.keyVerdicts.length && Array.isArray(document_.keyVerdicts) && document_.keyVerdicts.length) {
       state.keyVerdicts = document_.keyVerdicts.filter((item) => item?.keyId && KEY_VERDICT_LABELS[item.verdict]);
@@ -674,11 +801,164 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function showToast(message) {
+function showToast(message, { undo } = {}) {
   window.clearTimeout(state.toastTimer);
-  dom.toast.textContent = message;
+  dom.toast.textContent = "";
+  const text = document.createElement("span");
+  text.textContent = message;
+  dom.toast.appendChild(text);
+  if (typeof undo === "function") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toast-undo";
+    button.textContent = "Hoàn tác";
+    button.addEventListener("click", () => {
+      window.clearTimeout(state.toastTimer);
+      dom.toast.classList.remove("is-visible");
+      undo();
+    }, { once: true });
+    dom.toast.appendChild(button);
+  }
   dom.toast.classList.add("is-visible");
-  state.toastTimer = window.setTimeout(() => dom.toast.classList.remove("is-visible"), 2600);
+  state.toastTimer = window.setTimeout(() => dom.toast.classList.remove("is-visible"), typeof undo === "function" ? 5500 : 2600);
+}
+
+function readInitialUrlState() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const sym = params.get("symbol")?.trim().toUpperCase();
+    if (sym && SUPPORTED_SYMBOLS.includes(sym)) state.symbol = sym;
+    const days = Number(params.get("days"));
+    if ([60, 120, 250, 400].includes(days)) state.historyDays = days;
+    const dock = params.get("dock");
+    if (dock && ["keyvol", "journal", "closed"].includes(dock)) state.dockPanel = dock;
+    const side = params.get("side");
+    if (side && ["fxdream", "plan", "detail"].includes(side)) state.sideView = side;
+  } catch {
+    /* ignore */
+  }
+}
+
+function syncUrlState() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("symbol", state.symbol);
+    url.searchParams.set("days", String(state.historyDays));
+    if (state.dockPanel && state.dockPanel !== "closed") url.searchParams.set("dock", state.dockPanel);
+    else url.searchParams.delete("dock");
+    if (state.sideView && state.sideView !== "fxdream") url.searchParams.set("side", state.sideView);
+    else url.searchParams.delete("side");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+function closeLiveKlineStream() {
+  window.clearTimeout(state.liveWsTimer);
+  window.clearTimeout(state.liveWsReloadTimer);
+  state.liveWsTimer = null;
+  state.liveWsReloadTimer = null;
+  if (state.liveWs) {
+    state.liveWs.onclose = null;
+    state.liveWs.onerror = null;
+    state.liveWs.onmessage = null;
+    try { state.liveWs.close(); } catch { /* ignore */ }
+    state.liveWs = null;
+  }
+}
+
+function applyLiveKlineTick(k) {
+  if (!state.candleSeries || !state.candles.length) return;
+  const openMs = Number(k.t);
+  const candle = {
+    t: openMs,
+    o: Number(k.o),
+    h: Number(k.h),
+    l: Number(k.l),
+    c: Number(k.c),
+    v: Number(k.v),
+    q: Number(k.q),
+  };
+  if (![candle.t, candle.o, candle.h, candle.l, candle.c, candle.q].every(Number.isFinite)) return;
+  const timeSec = Math.floor(openMs / 1000);
+  const last = state.candles.at(-1);
+  if (last && openMs < last.t) return;
+
+  if (last && last.t === openMs) {
+    state.candles[state.candles.length - 1] = candle;
+  } else {
+    state.candles.push(candle);
+    state.candleIndexByTime.set(timeSec, state.candles.length - 1);
+  }
+  state.volumeByTime.set(timeSec, candle.q);
+
+  state.candleSeries.update({ time: timeSec, open: candle.o, high: candle.h, low: candle.l, close: candle.c });
+  state.priceLineSeries?.update({ time: timeSec, value: candle.c });
+  state.volumeSeries?.update({
+    time: timeSec,
+    value: candle.q,
+    color: candle.c >= candle.o ? "rgba(8, 153, 129, 0.5)" : "rgba(242, 54, 69, 0.5)",
+  });
+
+  if (state.candles.length > RSI_PERIOD) {
+    const tailStart = Math.max(0, state.candles.length - 120);
+    const tailRsi = rsiSeries(state.candles.slice(tailStart), RSI_PERIOD);
+    const latestRsi = tailRsi.at(-1);
+    if (Number.isFinite(latestRsi)) {
+      state.rsiByTime.set(timeSec, latestRsi);
+      const rsiPoint = { time: timeSec, value: latestRsi };
+      const lastPoint = state.rsiData.at(-1);
+      if (lastPoint && lastPoint.time === timeSec) state.rsiData[state.rsiData.length - 1] = rsiPoint;
+      else state.rsiData.push(rsiPoint);
+      state.rsiSeries?.update(rsiPoint);
+    }
+  }
+
+  if (!state.isHoveringHistory) {
+    updateLegend(candle, candle.q, state.rsiByTime.get(timeSec));
+  }
+
+  if (k.x === true && !state.liveWsReloadTimer) {
+    state.liveWsReloadTimer = window.setTimeout(() => {
+      state.liveWsReloadTimer = null;
+      loadMarketData({ notify: false });
+    }, 1200);
+  }
+}
+
+function connectLiveKlineStream() {
+  closeLiveKlineStream();
+  if (typeof window.WebSocket !== "function" || state.marketMeta.venue !== "BINANCE") return;
+  const streamSymbol = state.symbol.toLowerCase();
+  const wsUrl = `wss://fstream.binance.com/ws/${streamSymbol}@kline_15m`;
+  try {
+    const ws = new WebSocket(wsUrl);
+    state.liveWs = ws;
+    ws.onmessage = (event) => {
+      if (state.liveWs !== ws) return;
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg?.k && String(msg.s || "").toUpperCase() === state.symbol) {
+          applyLiveKlineTick(msg.k);
+        }
+      } catch {
+        /* ignore malformed tick */
+      }
+    };
+    ws.onerror = () => {
+      try { ws.close(); } catch { /* ignore */ }
+    };
+    ws.onclose = () => {
+      if (state.liveWs !== ws) return;
+      state.liveWs = null;
+      state.liveWsTimer = window.setTimeout(() => {
+        if (document.visibilityState !== "hidden") connectLiveKlineStream();
+      }, 6000);
+    };
+  } catch {
+    /* WebSocket unavailable; static snapshot still works */
+  }
 }
 
 function baseAsset(symbol = state.symbol) {
@@ -693,17 +973,6 @@ function marketVolumeUnit() {
   return state.marketMeta.volumeUnit === "ticks" ? "ticks" : "USDT";
 }
 
-function methodLabel(methods) {
-  if (methods.includes("turtle") && methods.includes("fast")) return "Turtle + Fast";
-  if (methods.includes("turtle")) return "Turtle";
-  if (methods.includes("fast")) return "Fast";
-  return "Ngoài rổ bot";
-}
-
-function methodsForSymbol(symbol = state.symbol) {
-  return state.botUniverse.find((item) => item.symbol === symbol)?.strategies || state.activeMethods;
-}
-
 function setSymbolMark(node, meta) {
   if (!node) return;
   node.textContent = meta.mark;
@@ -714,25 +983,18 @@ function setSymbolMark(node, meta) {
 function updateInstrumentUi() {
   const base = baseAsset();
   const meta = COIN_META[base] || { name: base, mark: base.slice(0, 1) };
-  const methods = methodsForSymbol();
-  const inBotUniverse = methods.length > 0;
-  dom.coinAvatar.textContent = meta.mark;
+  if (dom.coinAvatar) dom.coinAvatar.textContent = meta.mark;
   setSymbolMark(dom.symbolButtonMark, meta);
   setSymbolMark(dom.legendMark, meta);
   dom.symbolButtonLabel.textContent = state.symbol;
-  dom.instrumentType.textContent = state.marketMeta.instrumentType;
-  dom.instrumentVenue.textContent = state.marketMeta.venue;
-  dom.instrumentSymbol.textContent = state.symbol;
-  dom.instrumentDescription.textContent = `${meta.name} / TetherUS · USDⓈ-M Futures`;
-  dom.legendSymbol.textContent = `${meta.name} / TetherUS · 15 · Binance`;
-  dom.strategyAuditTitle.textContent = `Lệnh ${methodLabel(methods)} trên ${state.symbol}`;
-  dom.strategyTableCaption.textContent = `Tất cả entry ${methodLabel(methods)} được replay trên ${state.symbol}`;
-  dom.journalTitle.textContent = `Lệnh mẫu ${state.symbol} đã lưu`;
+  if (dom.instrumentType) dom.instrumentType.textContent = state.marketMeta.instrumentType;
+  if (dom.instrumentVenue) dom.instrumentVenue.textContent = state.marketMeta.venue;
+  if (dom.instrumentSymbol) dom.instrumentSymbol.textContent = state.symbol;
+  if (dom.instrumentDescription) dom.instrumentDescription.textContent = `${meta.name} / TetherUS · USDⓈ-M Futures`;
+  dom.legendSymbol.textContent = `${meta.name} / TetherUS · 15 · ${state.marketMeta.venue}`;
+  if (dom.journalTitle) dom.journalTitle.textContent = `Lệnh mẫu ${state.symbol} đã lưu`;
   dom.chart.setAttribute("aria-label", `Biểu đồ nến ${state.symbol} và volume Binance`);
-  dom.symbolMethods.textContent = methodLabel(methods);
-  dom.strategyAuditNote.innerHTML = inBotUniverse
-    ? '<span aria-hidden="true">ⓘ</span> Đây là lệnh mô phỏng theo đúng rule production trên Binance Futures 4h, không phải lịch sử fill thật của tài khoản. Trên chart, vùng lợi nhuận của Turtle/Fast kéo tới mốc tham chiếu +2R để đọc vị thế; thực tế vẫn thoát bằng midpoint, Chandelier hoặc SL. “Đang mở” dùng giá nến mới nhất để tính MTM R.'
-    : `<span aria-hidden="true">ⓘ</span> ${state.symbol} không thuộc rổ Turtle/Fast nên bảng này để trống; lệnh FX Dream nằm ở bảng bên phải và tab Key Volume.`;
+  if (dom.symbolMethods) dom.symbolMethods.textContent = "FX Dream · M15";
   for (const option of dom.symbolOptions) {
     option.setAttribute("aria-current", String(option.dataset.symbol === state.symbol));
   }
@@ -741,24 +1003,7 @@ function updateInstrumentUi() {
     row.classList.toggle("is-active", active);
     row.setAttribute("aria-pressed", String(active));
   }
-  document.title = `${state.symbol} · Market Playbook`;
-}
-
-function syncBotUniverse(rawUniverse) {
-  const universe = Array.isArray(rawUniverse)
-    ? rawUniverse
-      .map((item) => ({
-        symbol: String(item?.symbol || "").toUpperCase(),
-        venue: String(item?.venue || "BINANCE").toUpperCase(),
-        strategies: Array.isArray(item?.strategies)
-          ? item.strategies.filter((method) => ["turtle", "fast"].includes(method))
-          : [],
-      }))
-      .filter((item) => SUPPORTED_SYMBOLS.includes(item.symbol))
-    : [];
-  if (!universe.length) return;
-  state.botUniverse = universe;
-  updateInstrumentUi();
+  document.title = `${state.symbol} · Supercharts`;
 }
 
 function setSourceState(source, detail) {
@@ -816,7 +1061,16 @@ function initChart() {
     return false;
   }
 
-  const { createChart, CrosshairMode, ColorType, LineStyle } = window.LightweightCharts;
+  const {
+    createChart,
+    createSeriesMarkers,
+    CandlestickSeries,
+    AreaSeries,
+    HistogramSeries,
+    CrosshairMode,
+    ColorType,
+    LineStyle,
+  } = window.LightweightCharts;
   state.chart = createChart(dom.chart, {
     width: dom.chart.clientWidth,
     height: dom.chart.clientHeight,
@@ -825,19 +1079,24 @@ function initChart() {
       textColor: "#b2b5be",
       fontFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
       fontSize: 12,
+      panes: {
+        separatorColor: "#2a2e39",
+        separatorHoverColor: "rgba(41, 98, 255, 0.55)",
+        enableResize: true,
+      },
     },
     grid: {
-      vertLines: { color: "rgba(42, 46, 57, 0.6)", style: LineStyle.Solid },
-      horzLines: { color: "rgba(42, 46, 57, 0.6)", style: LineStyle.Solid },
+      vertLines: { color: "rgba(42, 46, 57, 0.55)", style: LineStyle.Solid },
+      horzLines: { color: "rgba(42, 46, 57, 0.55)", style: LineStyle.Solid },
     },
     crosshair: {
       mode: CrosshairMode.Normal,
-      vertLine: { color: "#758696", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#363a45" },
-      horzLine: { color: "#758696", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#363a45" },
+      vertLine: { color: "#758696", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#2962ff" },
+      horzLine: { color: "#758696", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#2962ff" },
     },
     rightPriceScale: {
       borderColor: "#2a2e39",
-      scaleMargins: { top: 0.07, bottom: 0.27 },
+      scaleMargins: { top: 0.07, bottom: 0.22 },
       entireTextOnly: true,
     },
     timeScale: {
@@ -853,59 +1112,62 @@ function initChart() {
     kineticScroll: { mouse: false, touch: true },
     localization: {
       locale: "vi-VN",
-      priceFormatter: formatPrice,
       timeFormatter: formatChartCrosshairTime,
     },
   });
 
-  state.candleSeries = state.chart.addCandlestickSeries({
+  state.candleSeries = state.chart.addSeries(CandlestickSeries, {
     upColor: CANDLE_UP,
     downColor: CANDLE_DOWN,
     borderUpColor: CANDLE_UP,
     borderDownColor: CANDLE_DOWN,
     wickUpColor: CANDLE_UP,
     wickDownColor: CANDLE_DOWN,
+    priceFormat: { type: "custom", formatter: formatPrice, minMove: 0.1 },
     priceLineVisible: true,
     priceLineStyle: LineStyle.Dotted,
     lastValueVisible: true,
-  });
+  }, 0);
 
-  state.volumeSeries = state.chart.addHistogramSeries({
+  state.priceLineSeries = state.chart.addSeries(AreaSeries, {
+    lineColor: "#2962ff",
+    topColor: "rgba(41, 98, 255, 0.24)",
+    bottomColor: "rgba(41, 98, 255, 0.0)",
+    lineWidth: 2,
+    visible: false,
+    priceFormat: { type: "custom", formatter: formatPrice, minMove: 0.1 },
+    priceLineVisible: true,
+    priceLineStyle: LineStyle.Dotted,
+    lastValueVisible: true,
+  }, 0);
+
+  state.candleMarkers = createSeriesMarkers(state.candleSeries, []);
+  state.lineMarkers = createSeriesMarkers(state.priceLineSeries, []);
+
+  state.volumeSeries = state.chart.addSeries(HistogramSeries, {
     priceScaleId: "volume",
     priceFormat: { type: "custom", formatter: formatVolume },
     priceLineVisible: false,
     lastValueVisible: false,
-  });
-  state.chart.priceScale("volume").applyOptions({ borderVisible: false });
+  }, 0);
+  state.chart.priceScale("volume", 0).applyOptions({ borderVisible: false, scaleMargins: { top: 0.8, bottom: 0 } });
 
-  state.rsiSeries = state.chart.addLineSeries({
-    priceScaleId: "rsi",
-    color: "#7e57c2",
-    lineWidth: 1,
-    priceFormat: { type: "custom", formatter: (value) => value.toFixed(1), minMove: 0.1 },
-    autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
-    priceLineVisible: false,
-    lastValueVisible: false,
-    crosshairMarkerVisible: false,
-  });
-  state.chart.priceScale("rsi").applyOptions({ borderVisible: false });
-  for (const price of [70, 30]) {
-    state.rsiSeries.createPriceLine({
-      price,
-      color: "rgba(120, 123, 134, 0.6)",
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: false,
-    });
-  }
   applyRsiLayout();
 
   state.chart.subscribeCrosshairMove((param) => {
-    const candle = param.seriesData.get(state.candleSeries);
+    const candle = param.seriesData.get(state.candleSeries)
+      || (param.time != null ? state.candles[state.candleIndexByTime.get(Number(param.time))] : null);
     const volume = param.seriesData.get(state.volumeSeries);
-    const rsi = param.seriesData.get(state.rsiSeries);
-    if (candle && "open" in candle) updateLegend(candle, volume?.value, rsi?.value);
-    else updateLegend(state.candles.at(-1));
+    const rsi = state.rsiSeries ? param.seriesData.get(state.rsiSeries) : null;
+    const latestSec = state.candles.length ? Math.floor(state.candles.at(-1).t / 1000) : null;
+    if (candle && ("open" in candle || "o" in candle)) {
+      const hoveredSec = Number(candle.t ? Math.floor(candle.t / 1000) : candle.time);
+      state.isHoveringHistory = latestSec !== null && hoveredSec !== latestSec;
+      updateLegend(candle, volume?.value, rsi?.value);
+    } else {
+      state.isHoveringHistory = false;
+      updateLegend(state.candles.at(-1));
+    }
   });
 
   state.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
@@ -916,13 +1178,12 @@ function initChart() {
   const resizeObserver = new ResizeObserver(() => {
     if (!state.chart) return;
     state.chart.applyOptions({ width: dom.chart.clientWidth, height: dom.chart.clientHeight });
+    syncRsiDividerPosition();
     scheduleOverlayRender();
   });
   resizeObserver.observe(dom.chartWrap);
 
   dom.chartWrap.addEventListener("wheel", () => scheduleOverlayRender(), { passive: true });
-  // Kéo dọc chart hoặc kéo trục giá không đổi khoảng thời gian, nên không có sự kiện
-  // nào của thư viện báo — vẽ lại lớp phủ theo chính con trỏ đang giữ chuột.
   dom.chartWrap.addEventListener("pointermove", (event) => {
     if (event.buttons) scheduleOverlayRender();
   });
@@ -939,6 +1200,45 @@ function initChart() {
   return true;
 }
 
+function setChartStyle(style) {
+  if (!["candles", "hollow", "line"].includes(style)) return;
+  state.chartStyle = style;
+  for (const button of dom.chartStyleButtons) {
+    const active = button.dataset.chartStyle === style;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  if (!state.candleSeries || !state.priceLineSeries) return;
+  if (style === "candles") {
+    state.candleSeries.applyOptions({
+      visible: true,
+      upColor: CANDLE_UP,
+      downColor: CANDLE_DOWN,
+      borderUpColor: CANDLE_UP,
+      borderDownColor: CANDLE_DOWN,
+      wickUpColor: CANDLE_UP,
+      wickDownColor: CANDLE_DOWN,
+    });
+    state.priceLineSeries.applyOptions({ visible: false });
+  } else if (style === "hollow") {
+    state.candleSeries.applyOptions({
+      visible: true,
+      upColor: "transparent",
+      downColor: CANDLE_DOWN,
+      borderUpColor: CANDLE_UP,
+      borderDownColor: CANDLE_DOWN,
+      wickUpColor: CANDLE_UP,
+      wickDownColor: CANDLE_DOWN,
+    });
+    state.priceLineSeries.applyOptions({ visible: false });
+  } else if (style === "line") {
+    state.candleSeries.applyOptions({ visible: false });
+    state.priceLineSeries.applyOptions({ visible: true });
+  }
+  renderFxdreamMarkers();
+  scheduleOverlayRender();
+}
+
 function priceAxisWidth() {
   return state.chart?.priceScale("right").width() || 61;
 }
@@ -949,7 +1249,6 @@ function zoomChart(factor) {
   const timeScale = state.chart?.timeScale();
   const range = timeScale?.getVisibleLogicalRange();
   if (!range) return;
-  // Neo mép phải như TradingView: nến mới nhất đứng yên, phóng/thu về phía quá khứ.
   const span = Math.max(10, (range.to - range.from) * factor);
   timeScale.setVisibleLogicalRange({ from: range.to - span, to: range.to });
 }
@@ -1022,16 +1321,38 @@ function toggleFullscreen() {
 }
 
 function tickChartClock() {
-  dom.chartClock.textContent = CHART_CLOCK_FORMATTER.format(new Date());
+  const now = Date.now();
+  dom.chartClock.textContent = CHART_CLOCK_FORMATTER.format(new Date(now));
+  if (dom.legendCountdown) {
+    const remMs = FIFTEEN_MINUTES - (now % FIFTEEN_MINUTES);
+    const mins = Math.floor(remMs / 60000);
+    const secs = Math.floor((remMs % 60000) / 1000);
+    dom.legendCountdown.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
 }
 
 /* ── Chọn mã, danh sách theo dõi, bảng bên phải ──────────────────────────── */
+
+function updateSymbolHighlight(nextIndex) {
+  const visible = dom.symbolOptions.filter((option) => !option.hidden);
+  for (const option of dom.symbolOptions) option.classList.remove("is-highlighted");
+  if (!visible.length) {
+    state.symbolHighlightIndex = -1;
+    return;
+  }
+  const normalized = ((nextIndex % visible.length) + visible.length) % visible.length;
+  state.symbolHighlightIndex = normalized;
+  visible[normalized].classList.add("is-highlighted");
+}
 
 function setSymbolMenuOpen(open) {
   state.symbolMenuOpen = open;
   dom.symbolMenu.hidden = !open;
   dom.symbolButton.setAttribute("aria-expanded", String(open));
-  if (!open) return;
+  if (!open) {
+    state.symbolHighlightIndex = -1;
+    return;
+  }
   dom.symbolSearch.value = "";
   filterSymbolOptions();
   dom.symbolSearch.focus();
@@ -1046,6 +1367,7 @@ function filterSymbolOptions() {
     if (match) shown += 1;
   }
   dom.symbolMenuEmpty.hidden = shown > 0;
+  updateSymbolHighlight(shown > 0 ? 0 : -1);
 }
 
 function pickSymbol(symbol) {
@@ -1053,8 +1375,15 @@ function pickSymbol(symbol) {
   changeSymbol(symbol);
 }
 
-function setSideView(view) {
+function setSideView(view, { toggleIfSame = false } = {}) {
   if (!dom.sidePanels.some((panel) => panel.dataset.sidePanel === view)) return;
+  const isCollapsed = dom.appShell?.classList.contains("is-sidebar-collapsed");
+  if (toggleIfSame && state.sideView === view) {
+    dom.appShell?.classList.toggle("is-sidebar-collapsed", !isCollapsed);
+    window.requestAnimationFrame(() => scheduleOverlayRender());
+    return;
+  }
+  dom.appShell?.classList.remove("is-sidebar-collapsed");
   state.sideView = view;
   for (const panel of dom.sidePanels) panel.hidden = panel.dataset.sidePanel !== view;
   for (const button of dom.sideViewButtons) {
@@ -1062,6 +1391,8 @@ function setSideView(view) {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   }
+  syncUrlState();
+  window.requestAnimationFrame(() => scheduleOverlayRender());
 }
 
 function setFxdreamSubView(view) {
@@ -1156,6 +1487,10 @@ function setChartData(rawCandles, source) {
     low: candle.l,
     close: candle.c,
   }));
+  const lineData = candles.map((candle) => ({
+    time: Math.floor(candle.t / 1000),
+    value: candle.c,
+  }));
   const volumeData = candles.map((candle) => {
     const point = {
       time: Math.floor(candle.t / 1000),
@@ -1176,9 +1511,14 @@ function setChartData(rawCandles, source) {
     rsiData.push({ time, value: rsi[i] });
   });
 
+  state.rsiData = rsiData;
   state.candleSeries.setData(candleData);
+  state.priceLineSeries?.setData(lineData);
   state.volumeSeries.setData(volumeData);
   state.rsiSeries?.setData(rsiData);
+  if (dom.statusbarCandleInfo) {
+    dom.statusbarCandleInfo.textContent = `${candles.length.toLocaleString("vi-VN")} nến M15 · ${state.historyDays}D`;
+  }
   updateMarketTape();
   updateLegend(candles.at(-1));
 
@@ -1204,298 +1544,59 @@ function setChartData(rawCandles, source) {
   updateRealtimeButton();
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => scheduleOverlayRender()));
 
-  if (source === "live") setSourceState("live", state.marketMeta.sourceLabel);
+  if (source === "live") {
+    setSourceState("live", state.marketMeta.sourceLabel);
+    connectLiveKlineStream();
+  }
 }
 
-function visibleStrategyTrades() {
-  if (state.strategyFilter === "all") return state.strategyTrades;
-  return state.strategyTrades.filter((trade) => trade.strategy === state.strategyFilter);
-}
-
-function strategyTradesForChart() {
-  const trades = visibleStrategyTrades();
+function fxdreamEntriesForChart() {
+  const entries = visibleFxdreamEntries();
   if (state.chartView === "clean") return [];
-  if (state.chartView !== "selected") return trades;
-  if (!state.selectedOverlayId?.startsWith("strategy:")) return [];
-  const selectedId = state.selectedOverlayId.slice("strategy:".length);
-  return trades.filter((trade) => trade.id === selectedId);
+  if (state.chartView !== "selected") return entries;
+  if (!state.selectedOverlayId?.startsWith("keyvol:")) return [];
+  const selectedId = state.selectedOverlayId.slice("keyvol:".length);
+  return entries.filter((entry) => entry.id === selectedId);
 }
 
-function setStrategyEmpty(title, detail, loading = false) {
-  const mark = dom.strategyEmpty.querySelector(".loading-mark");
-  mark.hidden = !loading;
-  dom.strategyEmpty.querySelector("strong").textContent = title;
-  dom.strategyEmpty.querySelector("p").textContent = detail;
-  dom.strategyEmpty.hidden = false;
-}
-
-function feedbackKey(trade) {
-  return `${trade.strategy}:${trade.symbol}:${trade.entryTime}:${trade.unit}`;
-}
-
-function userFeedbackForTrade(trade) {
-  const key = feedbackKey(trade);
-  return state.userFeedback.find((item) => item.key === key || item.tradeId === trade.id) || null;
-}
-
-function openUserFeedback(trade) {
-  const feedback = userFeedbackForTrade(trade);
-  dom.feedbackTradeId.value = trade.id;
-  dom.feedbackTradeSummary.textContent = `${trade.strategy.toUpperCase()} · ${trade.symbol} · ${trade.dir.toUpperCase()} · Entry ${formatPrice(Number(trade.entryPrice))} · ${formatOrderTime(trade.entryTime)}`;
-  dom.feedbackNote.value = feedback?.note || "";
-  const verdict = feedback?.verdict || "review";
-  for (const radio of dom.feedbackForm.elements.verdict) radio.checked = radio.value === verdict;
-  dom.feedbackDelete.hidden = !feedback;
-  dom.feedbackDialog.showModal();
-  window.requestAnimationFrame(() => dom.feedbackForm.querySelector(`input[name="verdict"][value="${verdict}"]`)?.focus());
-}
-
-function closeUserFeedback() {
-  if (dom.feedbackDialog.open) dom.feedbackDialog.close();
-}
-
-function saveUserFeedback(event) {
-  event.preventDefault();
-  const trade = state.strategyTrades.find((candidate) => candidate.id === dom.feedbackTradeId.value);
-  const verdict = new FormData(dom.feedbackForm).get("verdict");
-  if (!trade || !["approved", "review", "rejected"].includes(verdict)) return;
-  const record = {
-    key: feedbackKey(trade),
-    tradeId: trade.id,
-    symbol: state.symbol,
-    verdict,
-    note: dom.feedbackNote.value.trim(),
-    updatedAt: new Date().toISOString(),
-    trade: { ...trade },
-  };
-  const index = state.userFeedback.findIndex((item) => item.key === record.key || item.tradeId === trade.id);
-  if (index >= 0) state.userFeedback[index] = record;
-  else state.userFeedback.unshift(record);
-  persistUserFeedback();
-  closeUserFeedback();
-  renderStrategyAudit();
-  persistPlaybookJson({ successMessage: `Đã lưu góp ý của người dùng ${FEEDBACK_LABELS[verdict]}` });
-}
-
-function deleteUserFeedback() {
-  const trade = state.strategyTrades.find((candidate) => candidate.id === dom.feedbackTradeId.value);
-  if (!trade) return;
-  const key = feedbackKey(trade);
-  state.userFeedback = state.userFeedback.filter((item) => item.key !== key && item.tradeId !== trade.id);
-  persistUserFeedback();
-  closeUserFeedback();
-  renderStrategyAudit();
-  persistPlaybookJson({ successMessage: "Đã xóa góp ý khỏi JSON" });
-}
-
-function setActiveMethods(methods) {
-  state.activeMethods = methods;
-  if (state.strategyFilter !== "all" && !methods.includes(state.strategyFilter)) {
-    state.strategyFilter = "all";
-  }
-  for (const button of dom.strategyFilterButtons) {
-    const method = button.dataset.strategyFilter;
-    button.disabled = method !== "all" && !methods.includes(method);
-    const active = method === state.strategyFilter;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-pressed", String(active));
-  }
-}
-
-function setStrategyAudit(audit) {
-  state.strategyAuditLoaded = true;
-  setActiveMethods(Array.isArray(audit?.methods)
-    ? audit.methods.filter((method) => ["turtle", "fast"].includes(method))
-    : ["turtle", "fast"]);
-  state.strategyTrades = Array.isArray(audit?.trades) ? audit.trades : [];
-  if (state.selectedOverlayId?.startsWith("strategy:") && !allReadOnlyPositions().some((position) => position.id === state.selectedOverlayId)) {
-    state.selectedOverlayId = null;
-    if (state.chartView === "selected") state.chartView = "clean";
-  }
-  dom.turtleConfig.textContent = audit?.turtleConfig || "Không đọc được cấu hình Turtle.";
-  dom.fastConfig.textContent = audit?.fastConfig || "Không đọc được cấu hình Fast.";
-  updateInstrumentUi();
-  renderStrategyAudit();
-}
-
-function renderStrategyAudit() {
-  const trades = visibleStrategyTrades();
-  const openCount = trades.filter((trade) => trade.status === "open").length;
-  const netR = trades.reduce((total, trade) => total + Number(trade.resultR || 0), 0);
-  dom.auditTotal.textContent = String(trades.length);
-  dom.auditOpen.textContent = String(openCount);
-  dom.auditNetR.textContent = formatR(netR);
-  dom.auditNetR.classList.toggle("is-positive", netR > 0);
-  dom.auditNetR.classList.toggle("is-negative", netR < 0);
-
-  if (!trades.length) {
-    dom.strategyBody.innerHTML = "";
-    const outsideBot = state.activeMethods.length === 0;
-    const label = state.strategyFilter === "all" ? "Turtle/Fast" : state.strategyFilter === "turtle" ? "Turtle" : "Fast";
-    setStrategyEmpty(
-      outsideBot ? `${state.symbol} không thuộc rổ bot Turtle/Fast`
-        : state.strategyAuditLoaded ? `Không có lệnh ${label} trong khoảng này` : "Đang replay Turtle và Fast…",
-      state.strategyAuditLoaded
-        ? outsideBot
-          ? "Chart vẫn hỗ trợ đầy đủ lệnh mẫu, Entry/SL/TP, hình vẽ và lưu JSON."
-          : "Thử tải khoảng dữ liệu dài hơn hoặc chọn phương pháp khác."
-        : "Chỉ tính từ nến 4h đã đóng; không khởi động bot và không gửi lệnh.",
-      !state.strategyAuditLoaded && !outsideBot,
-    );
-  } else {
-    dom.strategyEmpty.hidden = true;
-    dom.strategyBody.innerHTML = trades
-      .map((trade) => {
-        const strategyLabel = trade.strategy === "turtle" ? "TURTLE" : "FAST";
-        const badgeClass = trade.strategy === "turtle" ? "turtle-badge" : "fast-badge";
-        const sideLabel = trade.dir === "long" ? "LONG" : "SHORT";
-        const exitPrice = trade.exitPrice === null ? "Giá hiện tại" : formatPrice(Number(trade.exitPrice));
-        const statusClass = trade.status === "open" ? "open-status" : "closed-status";
-        const statusLabel = trade.status === "open" ? "● Đang mở · MTM" : `Đã đóng · ${escapeHtml(trade.exitReason || "exit")}`;
-        const feedback = userFeedbackForTrade(trade);
-        const feedbackSummary = feedback
-          ? `${FEEDBACK_LABELS[feedback.verdict]}${feedback.note ? ` · ${feedback.note}` : ""}`
-          : "";
-        return `
-          <tr data-audit-id="${escapeHtml(trade.id)}" class="${state.selectedOverlayId === `strategy:${trade.id}` ? "is-chart-active" : ""}">
-            <td>${formatOrderTime(trade.entryTime)}</td>
-            <td>
-              <span class="strategy-badge ${badgeClass}">${strategyLabel}</span>
-              <span class="audit-strategy-name">Position #${trade.positionId}</span>
-            </td>
-            <td class="audit-order-cell">
-              <span class="side-pill ${trade.dir}">${sideLabel}</span>
-              <small>Unit ${trade.unit}</small>
-            </td>
-            <td class="audit-price-stack">
-              <strong>${formatPrice(Number(trade.entryPrice))}</strong>
-              <span>SL ${formatPrice(Number(trade.initialSL))}</span>
-            </td>
-            <td class="audit-result">
-              <strong class="${Number(trade.resultR) >= 0 ? "is-positive" : "is-negative"}">${formatR(Number(trade.resultR))}</strong>
-              <span>${exitPrice}</span>
-              <span class="${statusClass}">${statusLabel}</span>
-            </td>
-            <td class="audit-reason">
-              <strong>${escapeHtml(trade.entryReason)}</strong>
-              <span>Thoát: ${escapeHtml(trade.exitReasonLabel)}</span>
-              ${feedback ? `<span class="audit-feedback-summary" title="${escapeHtml(feedbackSummary)}">${escapeHtml(feedbackSummary)}</span>` : ""}
-            </td>
-            <td>
-              <div class="audit-row-actions">
-                <button class="audit-focus-button" type="button" data-audit-action="focus">Xem riêng</button>
-                <button class="audit-focus-button audit-feedback-button${feedback ? " has-feedback" : ""}" type="button" data-audit-action="feedback">${feedback ? "Sửa góp ý" : "Góp ý"}</button>
-              </div>
-            </td>
-          </tr>`;
-      })
-      .join("");
-  }
-  renderStrategyMarkers();
-  renderStrategyContexts();
-  renderPlanTools();
-  renderDrawings();
-  updateChartViewControls();
-}
-
-function renderStrategyMarkers() {
+function renderFxdreamMarkers() {
   if (!state.candleSeries) return;
   const firstTime = state.candles[0]?.t ?? -Infinity;
   const lastTime = state.candles.at(-1)?.t ?? Infinity;
   const markers = [];
-  for (const trade of strategyTradesForChart()) {
-    // Trên chart chỉ đọc số R: điểm vào là mũi tên trơn (màu = Turtle/Fast), điểm thoát ghi R.
-    const color = trade.strategy === "turtle" ? "#f3ba63" : "#a98bff";
-    if (trade.entryTime >= firstTime && trade.entryTime <= lastTime) {
+  for (const entry of fxdreamEntriesForChart()) {
+    const color = entry.dir === "long" ? CANDLE_UP : CANDLE_DOWN;
+    const entrySnap = snapChartTime(entry.entryTime);
+    if (entrySnap != null && entry.entryTime >= firstTime && entry.entryTime <= lastTime) {
       markers.push({
-        time: Math.floor(trade.entryTime / 1000),
-        position: trade.dir === "long" ? "belowBar" : "aboveBar",
+        time: Math.floor(entrySnap / 1000),
+        position: entry.dir === "long" ? "belowBar" : "aboveBar",
         color,
-        shape: trade.dir === "long" ? "arrowUp" : "arrowDown",
+        shape: entry.dir === "long" ? "arrowUp" : "arrowDown",
       });
     }
-    if (trade.exitTime && trade.exitTime >= firstTime && trade.exitTime <= lastTime) {
+    const exitSnap = entry.exitTime ? snapChartTime(entry.exitTime) : null;
+    if (exitSnap != null && entry.exitTime >= firstTime && entry.exitTime <= lastTime) {
       markers.push({
-        time: Math.floor(trade.exitTime / 1000),
-        position: trade.dir === "long" ? "aboveBar" : "belowBar",
-        color,
+        time: Math.floor(exitSnap / 1000),
+        position: entry.dir === "long" ? "aboveBar" : "belowBar",
+        color: Number(entry.resultR) >= 0 ? CANDLE_UP : CANDLE_DOWN,
         shape: "circle",
-        text: formatR(Number(trade.resultR)),
+        text: formatR(Number(entry.resultR)),
       });
     }
   }
   markers.sort((a, b) => a.time - b.time);
-  state.candleSeries.setMarkers(markers);
-}
-
-function renderStrategyContexts() {
-  const layer = dom.strategyContextLayer;
-  if (!layer || !state.chart || !state.candleSeries || !state.candles.length) {
-    if (layer) layer.innerHTML = "";
-    return;
-  }
-
-  const width = dom.chartWrap.clientWidth;
-  const height = dom.chartWrap.clientHeight;
-  const plotRight = Math.max(80, width - priceAxisWidth());
-  const plotBottom = height * 0.77;
-  layer.setAttribute("viewBox", `0 0 ${width} ${height}`);
-
-  const candidates = strategyTradesForChart()
-    .filter((trade) => trade.chartContext && Number.isFinite(Number(trade.chartContext.level)))
-    .sort((a, b) => {
-      const aSelected = state.selectedOverlayId === `strategy:${a.id}` ? 1 : 0;
-      const bSelected = state.selectedOverlayId === `strategy:${b.id}` ? 1 : 0;
-      return bSelected - aSelected || a.entryTime - b.entryTime;
-    });
-  const occupiedLabels = [];
-  const groups = [];
-
-  for (const trade of candidates) {
-    const context = trade.chartContext;
-    const rawX1 = state.chart.timeScale().timeToCoordinate(Math.floor(Number(context.startTime) / 1000));
-    const rawX2 = state.chart.timeScale().timeToCoordinate(Math.floor(Number(context.endTime) / 1000));
-    const levelY = state.candleSeries.priceToCoordinate(Number(context.level));
-    const entryY = state.candleSeries.priceToCoordinate(Number(trade.entryPrice));
-    if (![rawX1, rawX2, levelY, entryY].every(Number.isFinite)) continue;
-    if (rawX2 < 0 || rawX1 > plotRight || levelY < -20 || levelY > plotBottom + 20) continue;
-
-    const x1 = Math.max(0, Math.min(plotRight, rawX1));
-    const x2 = Math.max(0, Math.min(plotRight, rawX2));
-    if (x2 - x1 < 3) continue;
-    const zoneTop = Math.max(0, Math.min(levelY, entryY) - 2);
-    const zoneBottom = Math.min(plotBottom, Math.max(levelY, entryY) + 2);
-    const zoneHeight = Math.max(4, zoneBottom - zoneTop);
-    const selected = state.selectedOverlayId === `strategy:${trade.id}`;
-    const tagWidth = Math.min(78, Math.max(48, context.label.length * 4.6 + 9));
-    const tagHeight = 14;
-    const tagX = Math.max(2, Math.min(plotRight - tagWidth - 2, x2 - tagWidth));
-    const tagY = Math.max(2, Math.min(plotBottom - tagHeight - 2, levelY - tagHeight - 4));
-    const tagBox = { left: tagX, right: tagX + tagWidth, top: tagY, bottom: tagY + tagHeight };
-    const labelCollides = occupiedLabels.some((box) =>
-      tagBox.left < box.right + 4 && tagBox.right + 4 > box.left && tagBox.top < box.bottom + 3 && tagBox.bottom + 3 > box.top,
-    );
-    const showLabel = selected || !labelCollides;
-    if (showLabel) occupiedLabels.push(tagBox);
-
-    groups.push(`
-      <g class="strategy-context source-${trade.strategy} kind-${context.kind}${selected ? " is-selected" : ""}">
-        <title>${escapeHtml(context.detail)}</title>
-        <rect class="strategy-context-window" x="${x1.toFixed(1)}" y="${zoneTop.toFixed(1)}" width="${(x2 - x1).toFixed(1)}" height="${zoneHeight.toFixed(1)}"></rect>
-        <line class="strategy-context-line" x1="${x1.toFixed(1)}" y1="${levelY.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${levelY.toFixed(1)}"></line>
-        <line class="strategy-context-line" x1="${x2.toFixed(1)}" y1="${(levelY - 3).toFixed(1)}" x2="${x2.toFixed(1)}" y2="${(levelY + 3).toFixed(1)}"></line>
-        ${showLabel ? `<rect class="strategy-context-tag" x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagWidth.toFixed(1)}" height="${tagHeight}" rx="3" ry="3"></rect><text class="strategy-context-tag-text" x="${(tagX + 5).toFixed(1)}" y="${(tagY + 9.5).toFixed(1)}">${escapeHtml(context.label)}</text>` : ""}
-      </g>`);
-  }
-  layer.innerHTML = groups.join("");
+  state.candleMarkers?.setMarkers(state.chartStyle === "line" ? [] : markers);
+  state.lineMarkers?.setMarkers(state.chartStyle === "line" ? markers : []);
 }
 
 /* ── Key Volume: lớp key trên chart + bảng lệnh + phễu ───────────────────── */
 
 function chartPlotBox() {
   const width = dom.chartWrap.clientWidth;
-  const height = dom.chartWrap.clientHeight;
-  return { width, height, right: Math.max(80, width - priceAxisWidth()), bottom: height * 0.77 };
+  const height = mainPaneHeight();
+  return { width, height, right: Math.max(80, width - priceAxisWidth()), bottom: height };
 }
 
 /**
@@ -1736,7 +1837,6 @@ function chartLayerNode(key) {
   if (key === "position") return dom.orderLevels;
   if (key === "keys") return dom.keyvolLayer;
   if (key === "evidence") return dom.evidenceLayer;
-  if (key === "context") return dom.strategyContextLayer;
   if (key === "draw") return dom.drawingLayer;
   return null;
 }
@@ -1745,14 +1845,71 @@ function chartLayerNode(key) {
  * Lightweight Charts 4 không có pane riêng: nến, volume và RSI chia nhau một pane
  * theo scaleMargins. Tắt RSI thì trả chỗ lại cho nến như bố cục cũ.
  */
+function syncRsiDividerPosition() {
+  if (!dom.rsiPaneDivider || !dom.chart) return;
+  if (!state.chartLayers.rsi || !state.rsiSeries) {
+    dom.rsiPaneDivider.hidden = true;
+    return;
+  }
+  dom.rsiPaneDivider.hidden = false;
+  dom.rsiPaneDivider.style.top = `${Math.round(mainPaneHeight() + 6)}px`;
+}
+
+function createRsiSubPane() {
+  if (!state.chart || state.rsiSeries || !window.LightweightCharts) return;
+  const { LineSeries, LineStyle } = window.LightweightCharts;
+  state.rsiSeries = state.chart.addSeries(LineSeries, {
+    priceScaleId: "right",
+    color: "#7e57c2",
+    lineWidth: 1.5,
+    priceFormat: { type: "custom", formatter: (value) => value.toFixed(1), minMove: 0.1 },
+    autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+    priceLineVisible: false,
+    lastValueVisible: true,
+    crosshairMarkerVisible: true,
+  }, 1);
+  state.chart.priceScale("right", 1).applyOptions({
+    borderColor: "#2a2e39",
+    entireTextOnly: true,
+    scaleMargins: { top: 0.14, bottom: 0.14 },
+  });
+  for (const price of [70, 30]) {
+    state.rsiSeries.createPriceLine({
+      price,
+      color: "rgba(134, 137, 147, 0.55)",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: true,
+      axisLabelColor: "#2a2e39",
+      axisLabelTextColor: "#b2b5be",
+    });
+  }
+  const panes = state.chart.panes();
+  panes[0]?.setStretchFactor(3.8);
+  panes[1]?.setStretchFactor(1);
+  if (state.rsiData.length) state.rsiSeries.setData(state.rsiData);
+}
+
 function applyRsiLayout() {
-  if (!state.chart || !state.rsiSeries) return;
+  if (!state.chart) return;
   const on = !!state.chartLayers.rsi;
-  state.rsiSeries.applyOptions({ visible: on });
-  state.chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.07, bottom: on ? 0.42 : 0.27 } });
-  state.chart.priceScale("volume").applyOptions({ scaleMargins: on ? { top: 0.6, bottom: 0.22 } : { top: 0.79, bottom: 0 } });
-  state.chart.priceScale("rsi").applyOptions({ scaleMargins: { top: 0.81, bottom: 0.02 } });
-  if (dom.legendRsiWrap) dom.legendRsiWrap.style.display = on ? "" : "none";
+  if (on) {
+    createRsiSubPane();
+  } else if (state.rsiSeries) {
+    state.chart.removeSeries(state.rsiSeries);
+    state.rsiSeries = null;
+  }
+  state.chart.priceScale("right", 0).applyOptions({ scaleMargins: { top: 0.07, bottom: 0.22 } });
+  state.chart.priceScale("volume", 0).applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+  if (dom.legendRsiWrap) dom.legendRsiWrap.classList.toggle("is-off", !on);
+  if (dom.rsiToggleBtn) {
+    dom.rsiToggleBtn.classList.toggle("is-off", !on);
+    dom.rsiToggleBtn.setAttribute("aria-pressed", String(on));
+  }
+  window.requestAnimationFrame(() => {
+    syncRsiDividerPosition();
+    scheduleOverlayRender();
+  });
 }
 
 /** RSI Wilder, cùng công thức với `rsiSeries` ở key-volume.ts. NaN ở `period` nến đầu. */
@@ -1783,6 +1940,11 @@ function applyChartLayers() {
   }
   const on = CHART_LAYER_DEFS.filter((def) => state.chartLayers[def.key]).length;
   if (dom.layerMenuCount) dom.layerMenuCount.textContent = `${on}/${CHART_LAYER_DEFS.length}`;
+  if (dom.toggleHideDrawings) {
+    const drawOff = !state.chartLayers.draw;
+    dom.toggleHideDrawings.classList.toggle("is-active", drawOff);
+    dom.toggleHideDrawings.setAttribute("aria-pressed", String(drawOff));
+  }
 }
 
 function renderLayerMenu() {
@@ -1831,7 +1993,6 @@ function handleFunnelClick(event) {
 /**
  * Bốn thanh "chặng" thay cho một dải chấm. Một dãy 13 chấm không nói được setup
  * chết ở khâu nào; bốn thanh theo đúng bốn chặng thì nhìn là biết.
- * Lệnh Turtle/Fast không có `stages` nên trả về một thanh duy nhất.
  */
 function evidenceSegments(entry) {
   const stages = Array.isArray(entry.stages) && entry.stages.length
@@ -1860,6 +2021,7 @@ function renderKeyVolumeTable() {
       : "—";
   }
   if (dom.keyvolEntryCount) dom.keyvolEntryCount.textContent = kv ? String(entries.length) : "—";
+  if (dom.dockKeyvolBadge) dom.dockKeyvolBadge.textContent = kv ? String(entries.length) : "0";
   if (dom.keyvolConfig) dom.keyvolConfig.textContent = kv?.configLine || "Chưa đọc được cấu hình Key Volume.";
   if (dom.keyvolRangeLabel && kv) dom.keyvolRangeLabel.textContent = `${kv.days} ngày`;
   if (dom.keyvolNoteText && kv?.note) dom.keyvolNoteText.textContent = kv.note;
@@ -1927,11 +2089,20 @@ function fxdreamHoldLabel(entry) {
   return `giữ ${bars} nến (${hours >= 24 ? `${(hours / 24).toFixed(1)}d` : `${hours.toFixed(1)}h`})`;
 }
 
+function allBotEntries() {
+  return [...state.botTrades, ...(state.keyVolume?.entries ?? [])].sort((a, b) => b.entryTime - a.entryTime);
+}
+
+/** Lọc theo bot trước; bộ lọc nhánh Key/Quét chỉ có tác dụng khi đang xem riêng FX Dream. */
 function visibleFxdreamEntries() {
-  const entries = state.keyVolume?.entries ?? [];
-  if (state.fxdreamFilter === "key") return entries.filter((entry) => FXDREAM_BRANCH_META[entry.branch]?.usesKey);
-  if (state.fxdreamFilter === "sweep") return entries.filter((entry) => !FXDREAM_BRANCH_META[entry.branch]?.usesKey);
-  return entries;
+  const entries = allBotEntries();
+  if (state.botFilter === "all") return entries;
+  if (state.botFilter === "real") return entries.filter((entry) => entry.real);
+  if (state.botFilter === "c7") return entries.filter((entry) => !entry.real && entry.bot === "c7");
+  const fxdream = entries.filter((entry) => !entry.real && entry.bot !== "c7");
+  if (state.fxdreamFilter === "key") return fxdream.filter((entry) => FXDREAM_BRANCH_META[entry.branch]?.usesKey);
+  if (state.fxdreamFilter === "sweep") return fxdream.filter((entry) => !FXDREAM_BRANCH_META[entry.branch]?.usesKey);
+  return fxdream;
 }
 
 /** Mẫu số R là khoảng cách entry→SL BAN ĐẦU, đúng như engine dùng. */
@@ -1939,7 +2110,9 @@ function fxdreamRisk(entry) {
   return Math.abs(Number(entry.entryPrice) - Number(entry.initialSL));
 }
 
+/** `null` khi lệnh không đặt TP (Trend C7). */
 function fxdreamTargetR(entry) {
+  if (entry.target == null) return null;
   const risk = fxdreamRisk(entry);
   return risk > 0 ? Math.abs(Number(entry.target) - Number(entry.entryPrice)) / risk : 0;
 }
@@ -1961,11 +2134,8 @@ function fxdreamExitR(entry) {
  * một thang và so được bằng mắt — đây là thứ thay cho bốn cột giá của bảng cũ.
  */
 function fxdreamRulerSvg(entry) {
-  const targetR = fxdreamTargetR(entry);
   const exitR = fxdreamExitR(entry);
-  // Dư địa nhánh quét là cụm thanh khoản ĐỐI DIỆN nên có thể tới 80R. Vẽ đúng
-  // tỉ lệ thì entry dồn hết về mép trái và thước thành vô dụng: nén phần vượt
-  // trần về mép và vẽ dấu ngắt, còn con số trong nhãn vẫn là số thật.
+  const targetR = fxdreamTargetR(entry) ?? Math.max(0, exitR);
   const clipped = targetR > FXDREAM_RULER_MAX_R;
   const visTarget = Math.min(targetR, FXDREAM_RULER_MAX_R);
   const visExit = Math.max(Math.min(exitR, FXDREAM_RULER_MAX_R), -1.2);
@@ -1982,17 +2152,19 @@ function fxdreamRulerSvg(entry) {
       <rect class="ruler-risk" x="${x(-1).toFixed(1)}" y="15" width="${(x(0) - x(-1)).toFixed(1)}" height="7" rx="1.5"></rect>
       <rect class="ruler-reward" x="${x(0).toFixed(1)}" y="15" width="${Math.max(0, x(visTarget) - x(0)).toFixed(1)}" height="7" rx="1.5"></rect>
       <line class="ruler-sl" x1="${x(-1).toFixed(1)}" y1="10" x2="${x(-1).toFixed(1)}" y2="27"></line>
-      <line class="ruler-target" x1="${x(visTarget).toFixed(1)}" y1="10" x2="${x(visTarget).toFixed(1)}" y2="27"></line>
+      ${entry.target == null ? "" : `<line class="ruler-target" x1="${x(visTarget).toFixed(1)}" y1="10" x2="${x(visTarget).toFixed(1)}" y2="27"></line>`}
       <line class="ruler-entry" x1="${x(0).toFixed(1)}" y1="8" x2="${x(0).toFixed(1)}" y2="29"></line>
       <circle class="ruler-exit ${win ? "is-win" : "is-loss"}" cx="${x(visExit).toFixed(1)}" cy="18.5" r="4.2"></circle>
       ${breakMark}
       <text class="ruler-tag is-sl" x="${x(-1).toFixed(1)}" y="36">SL ${escapeHtml(formatPrice(Number(entry.initialSL)))}</text>
       <text class="ruler-tag is-entry" x="${x(0).toFixed(1)}" y="6" text-anchor="middle">${escapeHtml(formatPrice(Number(entry.entryPrice)))}</text>
-      <text class="ruler-tag is-target" x="${x(visTarget).toFixed(1)}" y="36" text-anchor="end">${targetR.toFixed(2)}R ${escapeHtml(formatPrice(Number(entry.target)))}</text>
+      ${entry.target == null ? "" : `<text class="ruler-tag is-target" x="${x(visTarget).toFixed(1)}" y="36" text-anchor="end">${targetR.toFixed(2)}R ${escapeHtml(formatPrice(Number(entry.target)))}</text>`}
     </svg>`;
 }
 
 function fxdreamKeyLine(entry) {
+  // Nhật ký lệnh thật không ghi key, nên không được kết luận là "không dùng key".
+  if (entry.real || entry.bot === "c7") return entry.target == null ? "không TP, giữ hết sóng H1" : `TP ${formatPrice(Number(entry.target))}`;
   const meta = FXDREAM_BRANCH_META[entry.branch];
   if (!meta?.usesKey || entry.keyPrice == null) return "không dùng key ở bất kỳ khâu nào";
   const level = state.keyVolume?.levels.find((candidate) => candidate.id === entry.keyId);
@@ -2002,7 +2174,7 @@ function fxdreamKeyLine(entry) {
 }
 
 function renderFxdreamCard(entry) {
-  const meta = FXDREAM_BRANCH_META[entry.branch] || { tag: entry.branch, cls: "", usesKey: false };
+  const meta = fxdreamBranchMeta(entry);
   const selected = state.evidenceTrade?.id === entry.id;
   const win = Number(entry.resultR) >= 0;
   const segments = evidenceSegments(entry);
@@ -2023,7 +2195,7 @@ function renderFxdreamCard(entry) {
       </span>
       <span class="fxdream-card-row">
         <span class="fxdream-when">${escapeHtml(formatOrderTime(entry.entryTime))} · ${escapeHtml(fxdreamHoldLabel(entry))}</span>
-        <span class="fxdream-dots"><span class="evidence-segs">${segs}</span><em>${failedStage ? escapeHtml(failedStage.title.toLowerCase()) : "đủ 4 chặng"}</em></span>
+        <span class="fxdream-dots"><span class="evidence-segs">${segs}</span><em>${failedStage ? escapeHtml(failedStage.title.toLowerCase()) : `đủ ${segments.length} chặng`}</em></span>
       </span>
       <span class="fxdream-card-foot">
         <span class="fxdream-exit ${win ? "is-win" : "is-loss"}">${escapeHtml(entry.exitReasonLabel)}</span>
@@ -2037,7 +2209,11 @@ function renderFxdreamRail() {
   const kv = state.keyVolume;
   const entries = visibleFxdreamEntries();
   if (dom.fxdreamCount) {
-    dom.fxdreamCount.textContent = kv ? `${entries.length} lệnh · ${kv.days} ngày` : "— lệnh";
+    const days = state.botFilter === "fxdream" ? ` · ${kv?.days} ngày` : state.botFilter === "c7" ? ` · ${state.historyDays} ngày` : "";
+    dom.fxdreamCount.textContent = kv ? `${entries.length} lệnh${days}` : "— lệnh";
+  }
+  for (const button of dom.botFilterButtons) {
+    if (button.dataset.botFilter === "real") button.hidden = !state.botTrades.some((entry) => entry.real);
   }
   dom.fxdreamCardList.innerHTML = entries.map(renderFxdreamCard).join("");
   updateFxdreamSubViewBadges();
@@ -2050,9 +2226,9 @@ function renderFxdreamRail() {
     dom.fxdreamRailEmpty.innerHTML = '<span class="loading-mark" aria-hidden="true"></span>Đang replay Key Volume…';
     return;
   }
-  const total = kv.entries.length;
+  const total = allBotEntries().length;
   dom.fxdreamRailEmpty.innerHTML = total
-    ? `Không có lệnh nào ở nhánh này. Bộ lọc đang ẩn ${total} lệnh — bấm <b>Tất cả</b> để xem lại.`
+    ? `Không có lệnh nào ở nhánh này. Bộ lọc đang ẩn ${total} lệnh — bấm <b>Tất cả bot</b> để xem lại.`
     : `Không lệnh nào đi hết phễu trong ${kv.days} ngày. Xem dải phễu dưới chart để biết setup chết ở cửa nào.`;
 }
 
@@ -2064,8 +2240,21 @@ function setFxdreamFilter(filter) {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   }
-  // Lệnh đang soi mà bị bộ lọc ẩn đi thì phải nhả cả overlay lẫn thẻ bằng chứng,
-  // nếu không chart giữ lại một vị thế không còn nằm trong danh sách nào.
+  applyBotFilters();
+}
+
+function setBotFilter(filter) {
+  state.botFilter = filter;
+  for (const button of dom.botFilterButtons) {
+    const active = button.dataset.botFilter === filter;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  if (dom.fxdreamBranchFilters) dom.fxdreamBranchFilters.hidden = filter !== "fxdream";
+  applyBotFilters();
+}
+
+function applyBotFilters() {
   const stillVisible = visibleFxdreamEntries().some((entry) => entry.id === state.evidenceTrade?.id);
   if (state.evidenceTrade?.kind === "keyvol" && !stillVisible) {
     clearEvidence();
@@ -2075,6 +2264,7 @@ function setFxdreamFilter(filter) {
     }
   }
   renderFxdreamRail();
+  renderFxdreamMarkers();
   renderPlanTools();
   scheduleOverlayRender();
 }
@@ -2082,15 +2272,14 @@ function setFxdreamFilter(filter) {
 function handleFxdreamRailClick(event) {
   const card = event.target.closest("[data-fxdream-id]");
   if (!card) return;
-  const entry = state.keyVolume?.entries.find((candidate) => candidate.id === card.dataset.fxdreamId);
+  const entry = allBotEntries().find((candidate) => candidate.id === card.dataset.fxdreamId);
   if (entry) focusKeyVolumeEntry(entry);
 }
 
-function setKeyVolume(keyVolume) {
+function setKeyVolume(keyVolume, botTrades = []) {
   state.keyVolume = keyVolume && Array.isArray(keyVolume.levels) ? keyVolume : null;
+  state.botTrades = botTrades;
   if (state.evidenceTrade?.kind === "keyvol") clearEvidence();
-  // Cửa sổ dữ liệu vừa đổi: vị thế keyvol cũ không còn tồn tại, phải nhả overlay
-  // trước khi render lại, nếu không chart giữ một lệnh không còn trong danh sách.
   if (state.selectedOverlayId?.startsWith("keyvol:")) {
     state.selectedOverlayId = null;
     if (state.chartView === "selected") state.chartView = "clean";
@@ -2104,12 +2293,13 @@ function setKeyVolume(keyVolume) {
   renderKeyVolumeTable();
   renderFxdreamRail();
   renderKeyJudgeCard();
+  renderFxdreamMarkers();
   renderPlanTools();
   scheduleOverlayRender(KEYVOL_OVERLAY | ORDER_OVERLAY);
 }
 
 function focusKeyVolumeEntry(entry) {
-  const meta = FXDREAM_BRANCH_META[entry.branch] || { tag: entry.branch, usesKey: false };
+  const meta = fxdreamBranchMeta(entry);
   const risk = fxdreamRisk(entry);
   showEvidence({
     id: entry.id,
@@ -2125,7 +2315,6 @@ function focusKeyVolumeEntry(entry) {
     branchTag: meta.tag,
     usesKey: meta.usesKey,
     rawEntry: entry,
-    // Lệnh đang mở: thẻ bằng chứng ghi "đang mở", R tạm tính nằm ở chặng Kết thúc.
     resultR: entry.status === "open" ? null : Number(entry.resultR),
     riskPct: risk > 0 ? (risk / Number(entry.entryPrice)) * 100 : null,
     targetR: fxdreamTargetR(entry),
@@ -2180,9 +2369,6 @@ function selectedKeyLevel() {
   return state.keyVolume?.levels.find((level) => level.id === state.selectedKeyId) || null;
 }
 
-// Chọn chứ KHÔNG bật/tắt: đường key và nhãn của nó là hai chỗ bấm khác nhau, nên
-// bấm cái thứ hai sẽ bỏ chọn ngay key vừa chọn và nút tick im lặng không làm gì.
-// Muốn bỏ chọn thì dùng nút × trên thẻ.
 function selectKeyLevel(keyId) {
   if (state.selectedKeyId === keyId) return;
   state.selectedKeyId = keyId;
@@ -2192,11 +2378,6 @@ function selectKeyLevel(keyId) {
   scheduleOverlayRender(KEYVOL_OVERLAY);
 }
 
-/**
- * Ghi nhãn cho một key. Chụp luôn đặc trưng của key vào bản ghi — sau này đọc
- * lại file JSON vẫn biết người dùng đang chấm cái gì, kể cả khi cửa sổ dữ liệu
- * đã trôi qua và detector không còn sinh ra key đó nữa.
- */
 function saveKeyVerdict(verdict) {
   const level = selectedKeyLevel();
   if (!level || !KEY_VERDICT_LABELS[verdict]) {
@@ -2249,12 +2430,24 @@ function updateKeyVerdictNote() {
 function deleteKeyVerdict() {
   const level = selectedKeyLevel();
   if (!level) return;
+  const removed = keyVerdictFor(level.id);
   state.keyVerdicts = state.keyVerdicts.filter((item) => item.keyId !== level.id);
   persistKeyVerdicts();
   dom.keyjudgeNote.value = "";
   renderKeyJudgeCard();
   scheduleOverlayRender(KEYVOL_OVERLAY);
-  persistPlaybookJson({ successMessage: "Đã xoá nhãn key" });
+  persistPlaybookJson({});
+  showToast("Đã xoá nhãn key.", {
+    undo: removed
+      ? () => {
+        state.keyVerdicts.push(removed);
+        persistKeyVerdicts();
+        renderKeyJudgeCard();
+        scheduleOverlayRender(KEYVOL_OVERLAY);
+        persistPlaybookJson({ successMessage: "Đã hoàn tác nhãn key." });
+      }
+      : undefined,
+  });
 }
 
 function showKeyJudgeProgress() {
@@ -2326,20 +2519,10 @@ function clearEvidence() {
   scheduleOverlayRender(KEYVOL_OVERLAY | EVIDENCE_OVERLAY);
 }
 
-/**
- * Phiếu đọc một lệnh. Một câu kết luận trước, rồi chuỗi cơ chế, rồi bốn chặng.
- * Mỗi điều kiện chỉ có một trong hai dạng và hai dạng trông KHÁC hẳn nhau:
- *   · `so` — số đo to bên phải + thước có vạch ngưỡng, thấy ngay vượt bao xa;
- *   · `co` — dấu tick + một câu.
- * `data-evidence-index` vẫn đánh số PHẲNG qua mọi chặng vì lớp soi trên chart
- * tra theo mảng `trade.evidence` đã phẳng hoá.
- */
 function evidenceMeter(item) {
   if (item.kind !== "so" || !(Number(item.gate) > 0)) return "";
   const gateDir = item.gateDir === "lte" ? "lte" : "gte";
   const fill = Math.max(3, Math.min(100, Math.round((Number(item.actual) / Number(item.gate)) * EVIDENCE_GATE_AT)));
-  // Vạch ngưỡng luôn đứng ở cùng một chỗ nên quét dọc một cột là so được ngay;
-  // dải đỏ là vùng KHÔNG ĐẠT — bên trái vạch với "≥", bên phải với "trần".
   const zoneLeft = gateDir === "gte" ? 0 : EVIDENCE_GATE_AT;
   const zoneWidth = gateDir === "gte" ? EVIDENCE_GATE_AT : 100 - EVIDENCE_GATE_AT;
   return `
@@ -2357,8 +2540,6 @@ function renderEvidenceItem(item, index) {
   const right = item.kind === "so"
     ? `<span class="evidence-value">${escapeHtml(item.value || "")}</span>`
     : `<span class="evidence-tick">${mark}</span>`;
-  // Điều kiện dạng `co` của Turtle/Fast vẫn có ngưỡng bằng chữ — giữ lại dưới
-  // câu kể thay vì vứt đi, nhưng để nhỏ hẳn xuống.
   const hint = item.kind === "co" && item.gateLabel
     ? `<span class="evidence-hintline">ngưỡng: ${escapeHtml(item.gateLabel)}</span>`
     : "";
@@ -2404,8 +2585,6 @@ function renderEvidenceCard() {
     }
   }
 
-  // Không có chặng (lệnh Turtle/Fast) thì dồn hết vào một chặng không tên —
-  // một đường vẽ duy nhất, không rẽ nhánh trong template.
   const stages = Array.isArray(trade.stages) && trade.stages.length
     ? trade.stages
     : [{ n: "", title: "", items: trade.evidence || [] }];
@@ -2432,10 +2611,6 @@ function renderEvidenceCard() {
     .join("");
 }
 
-/**
- * Câu kết luận, chuỗi cơ chế và ba con số. Lệnh Turtle/Fast không có `chain`
- * nên dải chip tự ẩn đi chứ không hiện một dải rỗng.
- */
 function renderEvidenceIdentity(trade) {
   const hasMeta = !!trade.branchTag;
   if (dom.evidenceIdentity) {
@@ -2443,7 +2618,6 @@ function renderEvidenceIdentity(trade) {
     dom.evidenceSide.textContent = trade.side === "long" ? "LONG" : "SHORT";
     dom.evidenceSide.className = `evidence-side is-${trade.side}`;
     if (dom.evidenceVerdict) dom.evidenceVerdict.textContent = trade.verdict || trade.summary || "";
-    // Vị thế còn mở chưa có R — nói thẳng "đang mở" chứ không in 0,00R.
     const open = trade.resultR == null || !Number.isFinite(Number(trade.resultR));
     dom.evidenceR.textContent = open ? "đang mở" : formatR(Number(trade.resultR));
     dom.evidenceR.className = `evidence-r ${open ? "is-open" : Number(trade.resultR) >= 0 ? "is-win" : "is-loss"}`;
@@ -2462,11 +2636,10 @@ function renderEvidenceIdentity(trade) {
   dom.evidenceMetrics.hidden = !hasMeta;
   if (!hasMeta) return;
   dom.evidenceRisk.textContent = trade.riskPct == null ? "—" : `${trade.riskPct.toFixed(2)}%`;
-  dom.evidenceRoom.textContent = `${Number(trade.targetR || 0).toFixed(2)}R`;
+  dom.evidenceRoom.textContent = trade.targetR == null ? "không TP" : `${Number(trade.targetR).toFixed(2)}R`;
   dom.evidenceHold.textContent = trade.holdLabel || "—";
 }
 
-/** Bấm một dòng để GHIM nó lại; bấm lần nữa để nhả. */
 function toggleEvidencePin(index) {
   state.evidencePinned = state.evidencePinned === index ? null : index;
   setEvidenceHover(state.evidencePinned == null ? null : index);
@@ -2489,11 +2662,6 @@ function renderEvidenceHighlight() {
   if (!layer) return;
   const trade = state.evidenceTrade;
   const item = trade && state.evidenceHover != null ? trade.evidence[state.evidenceHover] : null;
-  // Đang soi một điều kiện thì MỜ mọi lớp khác đi, chỉ chừa đúng vùng đang soi.
-  // Vẽ thêm một hình lên trên mà không mờ nền thì hình đó lẫn vào chính đống
-  // key/hộp/SL đang vẽ sẵn — đúng chỗ khó đọc của bản cũ.
-  // Tắt lớp "Soi bằng chứng" thì đừng mờ gì cả — nếu không chart mờ đi mà
-  // chẳng có vùng sáng nào thay thế.
   const focusOn = !!item?.chart && state.chartLayers.evidence !== false;
   dom.chartWrap?.classList.toggle("is-evidence-focus", focusOn);
   if (!item?.chart || !state.chart || !state.candleSeries) {
@@ -2526,55 +2694,6 @@ function renderEvidenceHighlight() {
       ${shape}
       <text class="evidence-shape-label" x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}">${escapeHtml(item.label)}</text>
     </g>`;
-}
-
-function setStrategyFilter(filter) {
-  state.strategyFilter = filter;
-  for (const button of dom.strategyFilterButtons) {
-    const active = button.dataset.strategyFilter === filter;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-pressed", String(active));
-  }
-  if (state.selectedOverlayId?.startsWith("strategy:") && !allReadOnlyPositions().some((position) => position.id === state.selectedOverlayId)) {
-    state.selectedOverlayId = null;
-    if (state.chartView === "selected") state.chartView = "clean";
-  }
-  renderStrategyAudit();
-}
-
-function focusStrategyTrade(trade) {
-  showEvidence({
-    when: formatOrderTime(trade.entryTime),
-    id: trade.id,
-    kind: "bot",
-    keyId: null,
-    headline: `${trade.strategy === "turtle" ? "TURTLE" : "FAST"} · ${trade.dir === "long" ? "LONG" : "SHORT"} unit ${trade.unit} · ${formatOrderTime(trade.entryTime)}`,
-    verdict: trade.entryReason,
-    chain: [],
-    stages: null,
-    summary: trade.entryReason,
-    side: trade.dir,
-    resultR: trade.resultR,
-    evidence: Array.isArray(trade.evidence) ? trade.evidence : [],
-  });
-  if (!state.chart) return;
-  selectReadOnlyOverlay(`strategy:${trade.id}`);
-  const padding = 2 * 24 * 60 * 60;
-  const from = Math.floor(trade.entryTime / 1000) - padding;
-  const naturalTo = trade.exitTime ? Math.floor(trade.exitTime / 1000) : Math.floor(trade.entryTime / 1000) + 7 * 24 * 60 * 60;
-  state.chart.timeScale().setVisibleRange({ from, to: naturalTo + padding });
-  document.querySelector("#chart-section").scrollIntoView({ behavior: "smooth", block: "start" });
-  scheduleOverlayRender();
-}
-
-function handleStrategyTableClick(event) {
-  const row = event.target.closest("[data-audit-id]");
-  if (!row) return;
-  const trade = state.strategyTrades.find((candidate) => candidate.id === row?.dataset.auditId);
-  if (!trade) return;
-  const action = event.target.closest("[data-audit-action]")?.dataset.auditAction;
-  if (action === "feedback") openUserFeedback(trade);
-  else focusStrategyTrade(trade);
 }
 
 function updateMarketTape() {
@@ -2610,17 +2729,16 @@ function updateLegend(candle, volumeValue, rsiValue) {
   dom.legendHigh.textContent = formatPrice(high);
   dom.legendLow.textContent = formatPrice(low);
   dom.legendClose.textContent = formatPrice(close);
-  // Như TradingView: O/H/L/C tô màu theo cây nến, kèm thay đổi so với giá đóng cây trước.
   dom.legendOhlc.classList.toggle("is-up", close >= open);
   dom.legendOhlc.classList.toggle("is-down", close < open);
   dom.legendChange.textContent = previous
     ? `${formatSignedPrice(close - previous.c)} (${close >= previous.c ? "+" : "−"}${Math.abs(((close - previous.c) / previous.c) * 100).toFixed(2)}%)`
     : "";
   dom.legendVolume.textContent = `${formatVolume(Number(volume))} ${marketVolumeUnit()}`;
-  if (dom.legendRsi) {
-    const rsi = Number.isFinite(rsiValue) ? rsiValue : state.rsiByTime.get(time);
-    dom.legendRsi.textContent = Number.isFinite(rsi) ? rsi.toFixed(1) : "—";
-  }
+  const rsi = Number.isFinite(rsiValue) ? rsiValue : state.rsiByTime.get(time);
+  const rsiText = Number.isFinite(rsi) ? rsi.toFixed(1) : "—";
+  if (dom.legendRsi) dom.legendRsi.textContent = rsiText;
+  if (dom.rsiPaneVal) dom.rsiPaneVal.textContent = rsiText;
 }
 
 async function loadMarketData({ notify = false } = {}) {
@@ -2652,28 +2770,17 @@ async function loadMarketData({ notify = false } = {}) {
       instrumentType: String(payload.instrumentType || requestedMarket.instrumentType),
       volumeUnit: String(payload.volumeUnit || requestedMarket.volumeUnit),
     };
-    syncBotUniverse(payload.botUniverse);
     updateInstrumentUi();
     setChartData(payload.candles, "live");
-    setStrategyAudit(payload.strategyAudit);
-    setKeyVolume(payload.keyVolume);
+    setKeyVolume(payload.keyVolume, payload.botTrades);
     if (notify) showToast(`Đã cập nhật ${payload.candles.length.toLocaleString("vi-VN")} nến ${requestedSymbol}.`);
   } catch (error) {
     if (requestId !== state.marketRequestId) return;
     const message = error?.name === "AbortError" ? "Hết thời gian chờ" : String(error?.message || "API chưa sẵn sàng");
     setSourceState("error", message);
-    state.strategyAuditLoaded = true;
-    state.strategyTrades = [];
     setKeyVolume(null);
-    dom.turtleConfig.textContent = "Chưa tải được cấu hình.";
-    dom.fastConfig.textContent = "Chưa tải được cấu hình.";
-    setStrategyEmpty(
-      "Chưa tải được Strategy Audit",
-      `${message}. Không tự động đổi sang nguồn dữ liệu khác.`,
-      false,
-    );
-    renderStrategyMarkers();
-    if (notify) showToast("Chưa lấy được Binance; không đổi nguồn dữ liệu.");
+    renderFxdreamMarkers();
+    if (notify) showToast("Chưa lấy được dữ liệu thị trường; đang giữ trạng thái hiện tại.");
   } finally {
     window.clearTimeout(timer);
     if (requestId !== state.marketRequestId) return;
@@ -2721,15 +2828,14 @@ function snapToCandleTime(time) {
 
 function positionCoordinateAtTime(time) {
   if (!state.chart || !state.candles.length || !Number.isFinite(time)) return null;
-  return state.chart.timeScale().logicalToCoordinate(candleLogicalAt(time));
+  const scale = state.chart.timeScale();
+  const logical = candleLogicalAt(time);
+  const before = scale.logicalToCoordinate(Math.floor(logical));
+  if (Number.isInteger(logical) || before == null) return before;
+  // Thư viện trả 0 cho vị trí lẻ giữa hai nến, mà lệnh thật khớp ở giây bất kỳ, nên tự nội suy.
+  return before + (scale.logicalToCoordinate(Math.ceil(logical)) - before) * (logical - Math.floor(logical));
 }
 
-/**
- * Toạ độ x của một THỜI ĐIỂM, khác `positionCoordinateAtTime` trả TÂM cây nến:
- * giờ mở của một nến nằm ở MÉP TRÁI cây nến đó, nên lúc nến 10:00 đóng (10:15)
- * rơi đúng ranh giới giữa nến 10:00 và nến 10:15. Ngoài vùng dữ liệu vẫn ngoại
- * suy được.
- */
 function momentCoordinate(milliseconds) {
   const centre = positionCoordinateAtTime(milliseconds);
   if (!Number.isFinite(centre)) return null;
@@ -2779,6 +2885,7 @@ function buildPlan(side, source = null, entryPrice = null, startTime = null, end
 
 function addPlan(side, { source = null, silent = false, entryPrice = null, startTime = null, endTime = null, entryTime = null } = {}) {
   cancelPositionPlacement();
+  if (!silent || source || Number.isFinite(entryPrice)) pushUndoSnapshot();
   const plan = buildPlan(side, source, entryPrice, startTime, endTime, entryTime);
   plan.auto = silent && !source && !Number.isFinite(entryPrice);
   state.plans.push(plan);
@@ -2850,9 +2957,10 @@ function placePositionOnChart(event) {
   startX = Math.max(8, Math.min(plotRight - MIN_POSITION_WIDTH, startX));
   let endX = Math.min(plotRight, startX + defaultWidth);
   if (endX - startX < defaultWidth) startX = Math.max(8, endX - defaultWidth);
-  const entryPrice = state.candleSeries?.coordinateToPrice(y);
+  const rawPrice = state.candleSeries?.coordinateToPrice(y);
   const startTime = snapToCandleTime(positionTimeAtCoordinate(startX));
   const endTime = positionTimeAtCoordinate(endX);
+  const entryPrice = snapPriceWithMagnet(rawPrice, startTime, y);
   if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(startTime) || !Number.isFinite(endTime)) return;
   event.preventDefault();
   event.stopPropagation();
@@ -2939,12 +3047,6 @@ function renderDraftPlans() {
   updateSelectionState();
 }
 
-function strategyReferenceTP(trade) {
-  const entry = Number(trade.entryPrice);
-  const risk = Math.abs(entry - Number(trade.initialSL));
-  return roundPrice(trade.dir === "long" ? entry + risk * 2 : entry - risk * 2);
-}
-
 function allReadOnlyPositions() {
   const draftPlanIds = new Set(state.plans.map((plan) => plan.id));
   const saved = state.orders
@@ -2968,30 +3070,15 @@ function allReadOnlyPositions() {
         description: order.note || "Lệnh mẫu đã lưu",
       };
     });
-  const strategies = visibleStrategyTrades().map((trade) => ({
-    id: `strategy:${trade.id}`,
-    source: trade.strategy,
-    label: `${trade.strategy === "turtle" ? "T" : "F"}${trade.positionId}.${trade.unit}`,
-    side: trade.dir,
-    entry: Number(trade.entryPrice),
-    sl: Number(trade.initialSL),
-    tp: strategyReferenceTP(trade),
-    exit: trade.exitPrice === null ? null : Number(trade.exitPrice),
-    resultR: Number(trade.resultR),
-    entryTime: Number(trade.entryTime),
-    exitTime: trade.exitTime === null ? null : Number(trade.exitTime),
-    description: trade.entryReason,
-  }));
-  // Lệnh FX Dream trước đây KHÔNG có vị thế nào trên chart: bấm "xem riêng" chỉ
-  // zoom và hiện bằng chứng, không có entry/SL/mục tiêu nào được vẽ.
   const fxdream = visibleFxdreamEntries().map((entry, index) => ({
     id: `keyvol:${entry.id}`,
     source: "keyvol",
-    label: `K${index + 1}`,
+    bot: entry.bot,
+    label: `${entry.bot === "c7" ? "T" : "K"}${index + 1}`,
     side: entry.dir,
     entry: Number(entry.entryPrice),
     sl: Number(entry.initialSL),
-    tp: Number(entry.target),
+    tp: entry.target == null ? null : Number(entry.target),
     exit: Number(entry.exitPrice),
     open: entry.status === "open",
     resultR: Number(entry.resultR),
@@ -3000,7 +3087,7 @@ function allReadOnlyPositions() {
     exitTime: Number(entry.exitTime),
     description: entry.summary,
   }));
-  return [...saved, ...strategies, ...fxdream];
+  return [...saved, ...fxdream];
 }
 
 function readOnlyPositionsForChart() {
@@ -3067,18 +3154,33 @@ function setChartView(view) {
   const visibleDrawingIds = new Set(drawingsForChart().map((drawing) => drawing.id));
   if (state.selectedDrawingId && !visibleDrawingIds.has(state.selectedDrawingId)) state.selectedDrawingId = null;
   updateChartViewControls();
-  renderStrategyMarkers();
+  renderFxdreamMarkers();
   renderPlanTools();
-  renderStrategyContexts();
   renderDrawings();
 }
 
+function setKeyvolSubTab(tab) {
+  if (!["trades", "funnel"].includes(tab)) return;
+  state.keyvolSubTab = tab;
+  if (dom.keyvolPanel) dom.keyvolPanel.dataset.keyvolSubtab = tab;
+  if (dom.keyvolFunnelPane) dom.keyvolFunnelPane.hidden = tab !== "funnel";
+  if (dom.keyvolTradesPane) dom.keyvolTradesPane.hidden = tab !== "trades";
+  for (const button of dom.keyvolSubTabs) {
+    const active = button.dataset.keyvolSubtab === tab;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  }
+}
+
 function setDockPanel(panel) {
-  if (!["strategy", "keyvol", "journal", "closed"].includes(panel)) return;
+  if (!["keyvol", "journal", "closed"].includes(panel)) return;
   state.dockPanel = panel;
   dom.bottomDock.dataset.panel = panel;
   dom.bottomDock.classList.toggle("is-collapsed", panel === "closed");
-  dom.strategyPanel.hidden = panel !== "strategy";
+  if (panel === "closed") {
+    dom.bottomDock.classList.remove("is-maximized");
+    dom.dockMaximize?.setAttribute("aria-pressed", "false");
+  }
   dom.keyvolPanel.hidden = panel !== "keyvol";
   dom.journalPanel.hidden = panel !== "journal";
   for (const button of dom.dockPanelButtons) {
@@ -3086,6 +3188,7 @@ function setDockPanel(panel) {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   }
+  syncUrlState();
   window.requestAnimationFrame(() => scheduleOverlayRender());
 }
 
@@ -3095,18 +3198,11 @@ function formatPriceChangePct(entry, price) {
   return `${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(2)}%`;
 }
 
-/**
- * Vị thế chỉ-đọc trên chart: R kết quả ở điểm thoát; số R kế hoạch (khoảng
- * entry→TP chia khoảng entry→SL) giữa đường entry; % giá tới TP/SL ở mép hộp.
- * Không nhãn chữ entry/SL/mục tiêu/hướng — các mức đó nằm trong aria-label.
- */
 function renderReadOnlyTool(position, index) {
   const selected = position.id === state.selectedOverlayId;
-  const sourceLabel = position.source === "saved" ? "MẪU" : position.source === "keyvol" ? "FX DREAM" : position.source.toUpperCase();
-  // Turtle/Fast thoát bằng midpoint/Chandelier nên mốc TP chỉ là tham chiếu +2R;
-  // FX Dream thì có mục tiêu cấu trúc thật.
-  const tpLabel = position.source === "saved" ? "TP" : position.source === "keyvol" ? "mục tiêu" : "TP tham chiếu";
-  // Lệnh đang mở: R tạm tính theo giá hiện tại, không phải điểm thoát.
+  const sourceLabel = position.source === "saved" ? "MẪU" : position.bot === "c7" ? "TREND C7" : position.source === "keyvol" ? "FX DREAM" : position.source.toUpperCase();
+  const tpLabel = position.source === "saved" ? "TP" : "mục tiêu";
+  const rewardText = position.tp == null ? "vùng lợi nhuận, lệnh không đặt TP" : `vùng lợi nhuận đến ${tpLabel} ${formatPrice(position.tp)}`;
   const resultText = `${position.open ? "≈ " : ""}${formatR(position.resultR)}`;
   const exitLine = Number.isFinite(position.exit)
     ? `<button class="readonly-price-level readonly-exit-level${position.resultR >= 0 ? " is-win" : " is-loss"}" type="button" data-overlay-id="${escapeHtml(position.id)}" data-readonly-level="exit" aria-pressed="${selected}" aria-label="${position.label}: ${position.open ? "giá hiện tại" : "thoát"} ${formatPrice(position.exit)}, kết quả ${resultText}"></button>`
@@ -3117,16 +3213,16 @@ function renderReadOnlyTool(position, index) {
   const slPct = Number.isFinite(position.sl) && position.entry > 0 ? formatPriceChangePct(position.entry, position.sl) : "";
   return `
     <div class="readonly-position-tool source-${position.source}${selected ? " is-selected" : ""}" data-overlay-id="${escapeHtml(position.id)}" data-position-index="${index}">
-      <button class="readonly-position-zone readonly-reward-zone" type="button" data-overlay-id="${escapeHtml(position.id)}" aria-pressed="${selected}" aria-label="Chọn ${position.label}, vùng lợi nhuận đến ${tpLabel} ${formatPrice(position.tp)} (${tpPct})"></button>
+      <button class="readonly-position-zone readonly-reward-zone" type="button" data-overlay-id="${escapeHtml(position.id)}" aria-pressed="${selected}" aria-label="Chọn ${position.label}, ${rewardText}${tpPct ? ` (${tpPct})` : ""}"></button>
       <button class="readonly-position-zone readonly-risk-zone" type="button" data-overlay-id="${escapeHtml(position.id)}" aria-pressed="${selected}" aria-label="Chọn ${position.label}, vùng rủi ro đến Stop Loss ${formatPrice(position.sl)} (${slPct})"></button>
-      <button class="readonly-price-level readonly-tp-level" type="button" data-overlay-id="${escapeHtml(position.id)}" data-readonly-level="tp" aria-pressed="${selected}" aria-label="${position.label}: ${tpLabel} ${formatPrice(position.tp)}"></button>
+      <button class="readonly-price-level readonly-tp-level" type="button" data-overlay-id="${escapeHtml(position.id)}" data-readonly-level="tp" aria-pressed="${selected}" aria-label="${position.label}: ${rewardText}"></button>
       <button class="readonly-price-level readonly-entry-level" type="button" data-overlay-id="${escapeHtml(position.id)}" data-readonly-level="entry" aria-pressed="${selected}" aria-label="${position.label}: Entry ${formatPrice(position.entry)}, ${sourceLabel}"></button>
       <button class="readonly-price-level readonly-sl-level" type="button" data-overlay-id="${escapeHtml(position.id)}" data-readonly-level="sl" aria-pressed="${selected}" aria-label="${position.label}: Stop Loss ${formatPrice(position.sl)}"></button>
       ${exitLine}
       <span class="readonly-r-tag${position.resultR >= 0 ? " is-win" : " is-loss"}" aria-hidden="true">${escapeHtml(resultText)}</span>
       ${plannedR == null ? "" : `<span class="readonly-planned-r" aria-hidden="true"><b>${plannedR.toFixed(2)}R</b></span>`}
-      ${tpPct ? `<span class="readonly-pct-tag is-tp" data-pct-level="tp" aria-hidden="true"><b>${tpPct}</b></span>` : ""}
-      ${slPct ? `<span class="readonly-pct-tag is-sl" data-pct-level="sl" aria-hidden="true"><b>${slPct}</b></span>` : ""}
+      ${tpPct ? `<span class="readonly-pct-tag is-tp" data-pct-level="tp" aria-hidden="true"><b>Target: ${formatPrice(position.tp)} (${tpPct})</b></span>` : ""}
+      ${slPct ? `<span class="readonly-pct-tag is-sl" data-pct-level="sl" aria-hidden="true"><b>Stop: ${formatPrice(position.sl)} (${slPct})</b></span>` : ""}
     </div>`;
 }
 
@@ -3136,21 +3232,36 @@ function renderPlanTools() {
   const draftTools = plansForChart().map((plan, index) => {
     const label = getPlanLabel(plan);
     const calculation = calculatePlan(plan);
-    const rewardText = calculation.valid ? formatR(calculation.rewardR) : "—";
+    const rewardText = calculation.valid ? `R/R 1 : ${calculation.rewardR.toFixed(2)}` : "—";
+    const tpPct = Number.isFinite(plan.tp) && plan.entry > 0 ? formatPriceChangePct(plan.entry, plan.tp) : "";
+    const slPct = Number.isFinite(plan.sl) && plan.entry > 0 ? formatPriceChangePct(plan.entry, plan.sl) : "";
     const selected = !state.selectedOverlayId && plan.id === state.selectedPlanId;
     return `
       <div class="position-tool ${plan.side}-tool${selected ? " is-selected" : ""}" data-plan-id="${escapeHtml(plan.id)}" data-position-index="${index}">
         <button class="position-zone reward-zone" type="button" data-action="select-tool" data-plan-id="${escapeHtml(plan.id)}" aria-pressed="${selected}" aria-keyshortcuts="Delete Backspace" aria-label="Chọn ${label} từ vùng lợi nhuận">
-          <span>${rewardText}</span>
+          <span class="tv-rr-pill">${rewardText}</span>
         </button>
         <button class="position-zone risk-zone" type="button" data-action="select-tool" data-plan-id="${escapeHtml(plan.id)}" aria-pressed="${selected}" aria-keyshortcuts="Delete Backspace" aria-label="Chọn ${label} từ vùng rủi ro"></button>
-        <button class="price-level tp-level" data-level="tp" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo Take Profit; dùng phím mũi tên để tinh chỉnh"></button>
-        <button class="price-level entry-level" data-level="entry" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo toàn bộ vị thế từ Entry; dùng phím mũi tên để tinh chỉnh"></button>
-        <button class="price-level sl-level" data-level="sl" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo Stop Loss; dùng phím mũi tên để tinh chỉnh"></button>
-        <button class="position-width-handle position-width-start" data-width-edge="start" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo mép trái để thay đổi chiều ngang"></button>
-        <button class="position-width-handle position-width-end" data-width-edge="end" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo mép phải để thay đổi chiều ngang"></button>
-        <div class="position-start-time" aria-label="${label}: bắt đầu ${formatOrderTime(leftEdgeEntryTime(plan))}">
-          <time data-position-entry-time>${formatOrderTime(leftEdgeEntryTime(plan))}</time><kbd aria-hidden="true">Delete / ⌫</kbd>
+        <button class="price-level tp-level" data-level="tp" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo Take Profit; dùng phím mũi tên để tinh chỉnh">
+          <span class="tv-handle-dot" aria-hidden="true"></span>
+          <span class="tv-level-pill is-tp" aria-hidden="true">Target: ${formatPrice(plan.tp)} (${tpPct})</span>
+        </button>
+        <button class="price-level entry-level" data-level="entry" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo toàn bộ vị thế từ Entry; dùng phím mũi tên để tinh chỉnh">
+          <span class="tv-handle-dot" aria-hidden="true"></span>
+          <span class="tv-level-pill is-entry" aria-hidden="true">${label} · ${formatPrice(plan.entry)}</span>
+        </button>
+        <button class="price-level sl-level" data-level="sl" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo Stop Loss; dùng phím mũi tên để tinh chỉnh">
+          <span class="tv-handle-dot" aria-hidden="true"></span>
+          <span class="tv-level-pill is-sl" aria-hidden="true">Stop: ${formatPrice(plan.sl)} (${slPct})</span>
+        </button>
+        <button class="position-width-handle position-width-start" data-width-edge="start" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo mép trái để thay đổi chiều ngang"><span class="tv-handle-dot" aria-hidden="true"></span></button>
+        <button class="position-width-handle position-width-end" data-width-edge="end" data-plan-id="${escapeHtml(plan.id)}" type="button" aria-label="${label}: kéo mép phải để thay đổi chiều ngang"><span class="tv-handle-dot" aria-hidden="true"></span></button>
+        <div class="position-quick-bar" aria-label="Thao tác nhanh ${label}">
+          <span class="position-quick-badge ${plan.side}">${label}</span>
+          <time data-position-entry-time>${formatOrderTime(leftEdgeEntryTime(plan))}</time>
+          <button type="button" class="position-quick-btn is-save" data-tool-action="save" data-plan-id="${escapeHtml(plan.id)}" title="Lưu vào lệnh mẫu">Lưu mẫu</button>
+          <button type="button" class="position-quick-btn" data-tool-action="flip" data-plan-id="${escapeHtml(plan.id)}" title="Đảo chiều Long/Short">⇄ L/S</button>
+          <button type="button" class="position-quick-btn is-del" data-tool-action="delete" data-plan-id="${escapeHtml(plan.id)}" title="Xóa vị thế (Del)">✕</button>
         </div>
       </div>`;
   }).join("");
@@ -3183,9 +3294,6 @@ function updateSelectionState() {
       (!state.selectedOverlayId && order?.sourcePlanId === state.selectedPlanId);
     row.classList.toggle("is-chart-active", active);
   }
-  for (const row of dom.strategyBody.children) {
-    row.classList.toggle("is-chart-active", `strategy:${row.dataset.auditId}` === state.selectedOverlayId);
-  }
 }
 
 function selectPlan(planId) {
@@ -3212,6 +3320,7 @@ function selectReadOnlyOverlay(overlayId) {
 function deletePlan(planId) {
   const index = state.plans.findIndex((plan) => plan.id === planId);
   if (index < 0) return;
+  pushUndoSnapshot();
   const [removed] = state.plans.splice(index, 1);
   if (state.selectedPlanId === planId) {
     state.selectedPlanId = state.plans[Math.min(index, state.plans.length - 1)]?.id || null;
@@ -3221,7 +3330,18 @@ function deletePlan(planId) {
   renderDraftPlans();
   syncPlanInputs();
   updatePlanVisuals();
-  showToast(`Đã xóa vị thế ${removed.side.toUpperCase()} khỏi chart.`);
+  showToast(`Đã xóa vị thế ${removed.side.toUpperCase()} khỏi chart.`, {
+    undo: () => {
+      state.plans.splice(Math.min(index, state.plans.length), 0, removed);
+      state.selectedPlanId = removed.id;
+      state.selectedOverlayId = null;
+      state.chartView = "selected";
+      persistDraftPlans();
+      renderDraftPlans();
+      syncPlanInputs();
+      updatePlanVisuals();
+    },
+  });
 }
 
 function resetPlanAroundMarket() {
@@ -3273,9 +3393,9 @@ function syncPlanPriceInputs(plan = currentPlan()) {
 function readPlanInputs() {
   const plan = currentPlan();
   if (!plan) return;
-  plan.entry = Number.parseFloat(dom.entryInput.value);
-  plan.sl = Number.parseFloat(dom.slInput.value);
-  plan.tp = Number.parseFloat(dom.tpInput.value);
+  plan.entry = parsePriceInput(dom.entryInput.value);
+  plan.sl = parsePriceInput(dom.slInput.value);
+  plan.tp = parsePriceInput(dom.tpInput.value);
   plan.auto = false;
   scheduleDraftPlanPersistence();
   updatePlanVisuals();
@@ -3344,7 +3464,6 @@ function updatePlanVisuals() {
 
 function renderChartOverlays() {
   renderOrderLevels();
-  renderStrategyContexts();
   renderDrawings();
 }
 
@@ -3387,9 +3506,9 @@ function syncAxisPriceLines(levels) {
 function renderOrderLevels() {
   if (!state.candleSeries) return;
   const axisLevels = [];
-  const chartHeight = dom.chartWrap.clientHeight * 0.77;
+  const chartHeight = mainPaneHeight();
   const chartWidth = dom.chartWrap.clientWidth;
-  const plotRight = Math.max(120, chartWidth - priceAxisWidth());
+  const plotRight = Math.max(120, chartWidth - priceAxisWidth() - 6);
   const draftTools = new Map();
   const readOnlyTools = new Map();
   for (const tool of dom.orderLevels.children) {
@@ -3428,9 +3547,9 @@ function renderOrderLevels() {
     tool.hidden = !Object.values(coordinates).some(Number.isFinite) || right <= left;
     if (tool.hidden) continue;
     tool.style.setProperty("--tool-left", `${left}px`);
-    tool.style.setProperty("--tool-right", `${Math.max(priceAxisWidth(), chartWidth - right)}px`);
-    const startTimeTag = tool.querySelector(".position-start-time");
-    if (startTimeTag) startTimeTag.hidden = !Number.isFinite(coordinates.entry);
+    tool.style.setProperty("--tool-right", `${Math.max(priceAxisWidth() + 6, chartWidth - right)}px`);
+    const quickBar = tool.querySelector(".position-quick-bar");
+    if (quickBar) quickBar.hidden = !Number.isFinite(coordinates.entry);
     if (Number.isFinite(coordinates.entry)) tool.style.setProperty("--tool-entry-y", `${coordinates.entry}px`);
     tool.dataset.leftPx = String(left);
     tool.dataset.rightPx = String(right);
@@ -3440,6 +3559,7 @@ function renderOrderLevels() {
     const toolBottom = Math.min(chartHeight, Math.max(...verticalCoordinates));
     tool.style.setProperty("--tool-top", `${toolTop}px`);
     tool.style.setProperty("--tool-height", `${Math.max(18, toolBottom - toolTop)}px`);
+    if (quickBar) quickBar.classList.toggle("is-bar-below", toolTop < 120);
 
     for (const button of tool.querySelectorAll("[data-level]")) {
       const coordinate = coordinates[button.dataset.level];
@@ -3457,8 +3577,20 @@ function renderOrderLevels() {
     }
 
     const calculation = calculatePlan(plan);
-    const rewardLabel = tool.querySelector(".reward-zone span");
-    if (rewardLabel) rewardLabel.textContent = calculation.valid ? formatR(calculation.rewardR) : "—";
+    const rewardLabel = tool.querySelector(".tv-rr-pill");
+    if (rewardLabel) rewardLabel.textContent = calculation.valid ? `R/R 1 : ${calculation.rewardR.toFixed(2)}` : "—";
+    const tpPctText = calculation.valid && plan.entry
+      ? `${plan.tp >= plan.entry ? "+" : "−"}${(Math.abs(plan.tp - plan.entry) / Math.abs(plan.entry) * 100).toFixed(2)}%`
+      : "";
+    const slPctText = calculation.valid && plan.entry
+      ? `${plan.sl >= plan.entry ? "+" : "−"}${(Math.abs(plan.sl - plan.entry) / Math.abs(plan.entry) * 100).toFixed(2)}%`
+      : "";
+    const tpPill = tool.querySelector(".tv-level-pill.is-tp");
+    if (tpPill) tpPill.textContent = `Target: ${formatPrice(plan.tp)}${tpPctText ? ` (${tpPctText})` : ""}`;
+    const entryPill = tool.querySelector(".tv-level-pill.is-entry");
+    if (entryPill) entryPill.textContent = `Entry: ${formatPrice(plan.entry)}`;
+    const slPill = tool.querySelector(".tv-level-pill.is-sl");
+    if (slPill) slPill.textContent = `Stop: ${formatPrice(plan.sl)}${slPctText ? ` (${slPctText})` : ""}`;
 
     const positionZone = (selector, first, second) => {
       const zone = tool.querySelector(selector);
@@ -3501,10 +3633,6 @@ function renderOrderLevels() {
       }
       savedIndex += 1;
     } else if (position.source === "keyvol") {
-      // Lệnh Key Volume mang THỜI ĐIỂM khớp (lúc nến vào/thoát đóng), không phải
-      // giờ mở nến: mép hộp nằm đúng ranh giới hai cây nến. Không ép bề rộng tối
-      // thiểu và không dời mép trái — lệnh 2 nến phải trông đúng là 2 nến, nhãn
-      // giá có min-width riêng nên vẫn đọc được khi hộp hẹp.
       const start = momentCoordinate(position.entryTime);
       const naturalEnd = momentCoordinate(position.exitTime);
       if (!Number.isFinite(start) || !Number.isFinite(naturalEnd) || naturalEnd < 0 || start > plotRight) {
@@ -3543,20 +3671,17 @@ function renderOrderLevels() {
       button.hidden = !visible;
       if (visible) button.style.top = `${coordinate}px`;
     }
-    // Số R đứng ở điểm thoát (lệnh mở: giá hiện tại); chưa có điểm thoát thì đứng ở entry.
     const rTag = tool.querySelector(".readonly-r-tag");
     const rTagY = Number.isFinite(coordinates.exit) ? coordinates.exit : coordinates.entry;
     if (rTag) {
       rTag.hidden = !Number.isFinite(rTagY) || rTagY < -20 || rTagY > chartHeight + 20;
       if (!rTag.hidden) rTag.style.top = `${rTagY}px`;
     }
-    // Số R kế hoạch nằm giữa đường entry — chỗ vùng TP và vùng SL gặp nhau.
     const plannedTag = tool.querySelector(".readonly-planned-r");
     if (plannedTag) {
       plannedTag.hidden = !Number.isFinite(coordinates.entry) || coordinates.entry < -20 || coordinates.entry > chartHeight + 20;
       if (!plannedTag.hidden) plannedTag.style.top = `${coordinates.entry}px`;
     }
-    // % TP/SL đứng ngay ngoài mép hộp: mức nằm trên entry thì nhãn ở trên đường, dưới thì ở dưới.
     for (const pctTag of tool.querySelectorAll("[data-pct-level]")) {
       const y = coordinates[pctTag.dataset.pctLevel];
       pctTag.hidden = !Number.isFinite(y) || !Number.isFinite(coordinates.entry) || y < -20 || y > chartHeight + 20;
@@ -3564,8 +3689,6 @@ function renderOrderLevels() {
       pctTag.style.top = `${y}px`;
       pctTag.classList.toggle("is-above", y < coordinates.entry);
     }
-    // Hộp hẹp thì nhãn giữa che nhãn kết quả ở mép phải: đẩy nhãn kết quả ra ngay
-    // bên phải nhãn giữa. Bề rộng nhãn giữa không đổi theo zoom nên chỉ đo một lần.
     if (rTag) {
       const pillHalf = plannedTag && !plannedTag.hidden
         ? Number(tool.dataset.pillHalf ||= String(plannedTag.firstElementChild.offsetWidth / 2))
@@ -3587,7 +3710,8 @@ function renderOrderLevels() {
       zone.style.top = `${top}px`;
       zone.style.height = `${Math.max(2, bottom - top)}px`;
     };
-    positionZone(".readonly-reward-zone", coordinates.entry, coordinates.tp);
+    // Không có TP thì vùng xanh là quãng lệnh đã ăn được, từ giá vào tới giá thoát.
+    positionZone(".readonly-reward-zone", coordinates.entry, position.tp == null && position.resultR > 0 ? coordinates.exit : coordinates.tp);
     positionZone(".readonly-risk-zone", coordinates.entry, coordinates.sl);
   }
   syncAxisPriceLines(axisLevels);
@@ -3598,7 +3722,7 @@ function loadDrawings() {
     const stored = JSON.parse(readScopedStorage(DRAWING_STORAGE_KEY, "[]"));
     state.drawings = Array.isArray(stored)
       ? stored
-        .filter((drawing) => drawing?.id && ["rectangle", "line"].includes(drawing.type))
+        .filter((drawing) => drawing?.id && ["rectangle", "line", "hline"].includes(drawing.type))
         .map((drawing) => ({
           id: String(drawing.id),
           type: drawing.type,
@@ -3608,7 +3732,11 @@ function loadDrawings() {
           endPrice: Number(drawing.endPrice),
           linkedPlanId: drawing.linkedPlanId ? String(drawing.linkedPlanId) : null,
           contextLabel: String(drawing.contextLabel || ""),
-          purpose: drawing.type === "rectangle" ? "reaction-entry-zone" : "analysis-line",
+          purpose: drawing.type === "rectangle"
+            ? "reaction-entry-zone"
+            : drawing.type === "hline"
+              ? "horizontal-level"
+              : "analysis-line",
           createdAt: String(drawing.createdAt || ""),
         }))
         .filter((drawing) => [drawing.startTime, drawing.endTime, drawing.startPrice, drawing.endPrice].every(Number.isFinite))
@@ -3641,7 +3769,7 @@ function updateDrawingControls() {
 }
 
 function setDrawingMode(mode) {
-  if (!["select", "rectangle", "line"].includes(mode)) return;
+  if (!["select", "rectangle", "line", "hline"].includes(mode)) return;
   cancelPositionPlacement();
   state.drawingMode = mode;
   if (mode !== "select") state.selectedDrawingId = null;
@@ -3653,13 +3781,16 @@ function setDrawingMode(mode) {
 function drawingPointFromEvent(event, rect = dom.chartWrap.getBoundingClientRect()) {
   if (!state.chart || !state.candleSeries || !state.candles.length) return null;
   const x = Math.max(0, Math.min(rect.width - priceAxisWidth(), event.clientX - rect.left));
-  const y = Math.max(4, Math.min(rect.height * 0.77, event.clientY - rect.top));
+  const y = Math.max(4, Math.min(mainPaneHeight() - 4, event.clientY - rect.top));
   const logical = state.chart.timeScale().coordinateToLogical(x);
-  const price = state.candleSeries.coordinateToPrice(y);
-  if (!Number.isFinite(logical) || !Number.isFinite(price)) return null;
+  const rawPrice = state.candleSeries.coordinateToPrice(y);
+  if (!Number.isFinite(logical) || !Number.isFinite(rawPrice)) return null;
+  const time = candleTimeAtLogical(logical);
   return {
-    time: candleTimeAtLogical(logical),
-    price: roundPrice(price),
+    time,
+    logical,
+    price: snapPriceWithMagnet(rawPrice, time, y),
+    rawPrice: roundPrice(rawPrice),
     x,
     y,
   };
@@ -3678,33 +3809,68 @@ function drawingContextLabel(drawing) {
 }
 
 function renderDrawingShape(drawing, preview = false) {
+  const selected = !preview && drawing.id === state.selectedDrawingId;
+  const context = drawingContextLabel(drawing);
+  const selectedClass = selected ? " is-selected" : "";
+  const previewClass = preview ? " drawing-preview" : "";
+  const idAttr = escapeHtml(drawing.id);
+  const common = `class="chart-drawing${selectedClass}${previewClass}" data-drawing-id="${idAttr}" data-drawing-type="${drawing.type}"${preview ? "" : ` tabindex="0" role="button" aria-pressed="${selected}"`}`;
+  const paneBottom = mainPaneHeight();
+
+  if (drawing.type === "hline") {
+    const y1 = state.candleSeries?.priceToCoordinate(drawing.startPrice);
+    if (!Number.isFinite(y1) || y1 < -20 || y1 > paneBottom + 20) return "";
+    const plotRight = Math.max(120, dom.chartWrap.clientWidth - priceAxisWidth());
+    const priceStr = formatPrice(drawing.startPrice);
+    const label = `${context ? `${context} · ` : ""}MỨC NGANG ${priceStr}`;
+    const tagWidth = Math.max(66, priceStr.length * 6.8 + 16);
+    const tagX = Math.max(8, plotRight - tagWidth - 6);
+    const accessibility = preview
+      ? " aria-hidden=\"true\""
+      : ` aria-label="${escapeHtml(label)}"`;
+    const handle = selected
+      ? `<circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="mid" cx="${Math.round(plotRight * 0.5)}" cy="${y1}" r="4.5" />`
+      : "";
+    return `<g ${common}${accessibility}>
+      <title>${escapeHtml(label)}</title>
+      <line class="drawing-line-hit" x1="0" y1="${y1}" x2="${plotRight}" y2="${y1}" />
+      <line class="drawing-line drawing-hline" x1="0" y1="${y1}" x2="${plotRight}" y2="${y1}" />
+      <rect class="drawing-label-bg drawing-hline-bg" x="${tagX}" y="${y1 - 9}" width="${tagWidth}" height="18" rx="3" />
+      <text class="drawing-label drawing-hline-label" x="${tagX + 8}" y="${y1 + 3.5}">${escapeHtml(priceStr)}</text>
+      ${handle}
+    </g>`;
+  }
+
   const x1 = drawingTimeToCoordinate(drawing.startTime);
   const x2 = drawingTimeToCoordinate(drawing.endTime);
   const y1 = state.candleSeries?.priceToCoordinate(drawing.startPrice);
   const y2 = state.candleSeries?.priceToCoordinate(drawing.endPrice);
   if (![x1, x2, y1, y2].every(Number.isFinite)) return "";
-  const selected = !preview && drawing.id === state.selectedDrawingId;
-  const context = drawingContextLabel(drawing);
-  const selectedClass = selected ? " is-selected" : "";
-  const previewClass = preview ? " drawing-preview" : "";
-  const common = `class="chart-drawing${selectedClass}${previewClass}" data-drawing-id="${escapeHtml(drawing.id)}"${preview ? "" : ` tabindex="0" role="button" aria-pressed="${selected}"`}`;
 
   if (drawing.type === "rectangle") {
     const left = Math.min(x1, x2);
     const top = Math.min(y1, y2);
     const width = Math.max(1, Math.abs(x2 - x1));
     const height = Math.max(1, Math.abs(y2 - y1));
+    if (top > paneBottom + 20) return "";
     const label = `${context ? `${context} · ` : ""}VÙNG PHẢN ỨNG · ENTRY TIỀM NĂNG`;
     const labelWidth = Math.min(202, Math.max(128, label.length * 4.7));
     const accessibility = preview
       ? " aria-hidden=\"true\""
       : ` aria-label="${escapeHtml(label)}, từ ${formatPrice(drawing.startPrice)} đến ${formatPrice(drawing.endPrice)}"`;
+    const handles = selected
+      ? `<circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="nw" cx="${left}" cy="${top}" r="4.5" />
+         <circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="ne" cx="${left + width}" cy="${top}" r="4.5" />
+         <circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="sw" cx="${left}" cy="${top + height}" r="4.5" />
+         <circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="se" cx="${left + width}" cy="${top + height}" r="4.5" />`
+      : "";
     return `<g ${common}${accessibility}>
       <title>${escapeHtml(label)}</title>
       <rect class="drawing-rectangle-hit" x="${left}" y="${top}" width="${width}" height="${height}" rx="2" />
       <rect class="drawing-rectangle" x="${left}" y="${top}" width="${width}" height="${height}" rx="2" />
       <rect class="drawing-label-bg" x="${left + 5}" y="${top + 5}" width="${labelWidth}" height="17" rx="3" />
       <text class="drawing-label" x="${left + 11}" y="${top + 16}">${escapeHtml(label)}</text>
+      ${handles}
     </g>`;
   }
 
@@ -3714,11 +3880,16 @@ function renderDrawingShape(drawing, preview = false) {
   const accessibility = preview
     ? " aria-hidden=\"true\""
     : ` aria-label="${escapeHtml(label)}, từ ${formatPrice(drawing.startPrice)} đến ${formatPrice(drawing.endPrice)}"`;
+  const handles = selected
+    ? `<circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="start" cx="${x1}" cy="${y1}" r="4.5" />
+       <circle class="drawing-handle" data-drawing-id="${idAttr}" data-drawing-handle="end" cx="${x2}" cy="${y2}" r="4.5" />`
+    : "";
   return `<g ${common}${accessibility}>
     <title>${escapeHtml(label)}</title>
     <line class="drawing-line-hit" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />
     <line class="drawing-line" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />
     <text class="drawing-label drawing-line-label" x="${midX + 6}" y="${midY - 6}">${escapeHtml(label)}</text>
+    ${handles}
   </g>`;
 }
 
@@ -3728,21 +3899,25 @@ function renderDrawings() {
     return;
   }
   const width = dom.chartWrap.clientWidth;
-  const height = dom.chartWrap.clientHeight;
-  dom.drawingLayer.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const height = mainPaneHeight();
+  dom.drawingLayer.setAttribute("viewBox", `0 0 ${width} ${dom.chartWrap.clientHeight}`);
   const saved = drawingsForChart().map((drawing) => renderDrawingShape(drawing)).join("");
   const preview = state.drawingDraft ? renderDrawingShape(state.drawingDraft, true) : "";
-  dom.drawingLayer.innerHTML = `<rect class="drawing-hit-area" x="0" y="0" width="${Math.max(0, width - priceAxisWidth())}" height="${height * 0.77}" />${saved}${preview}`;
+  dom.drawingLayer.innerHTML = `<rect class="drawing-hit-area" x="0" y="0" width="${Math.max(0, width - priceAxisWidth())}" height="${height}" />${saved}${preview}`;
   updateDrawingControls();
 }
 
 function restoreChartNavigation() {
   state.chart?.applyOptions(CHART_NAVIGATION);
-  document.body.classList.remove("is-drawing-shape");
+  document.body.classList.remove("is-drawing-shape", "is-editing-drawing");
 }
 
 function beginDrawing(event) {
-  if (state.drawingMode === "select" || event.button !== 0) return;
+  if (event.button !== 0) return;
+  if (state.drawingMode === "select") {
+    beginDrawingEdit(event);
+    return;
+  }
   const chartRect = dom.chartWrap.getBoundingClientRect();
   const point = drawingPointFromEvent(event, chartRect);
   if (!point) return;
@@ -3765,16 +3940,140 @@ function beginDrawing(event) {
   renderDrawings();
 }
 
+function beginDrawingEdit(event) {
+  const handleEl = event.target.closest("[data-drawing-handle][data-drawing-id]");
+  const shapeEl = handleEl || event.target.closest("[data-drawing-id]");
+  if (!shapeEl) return;
+  const drawing = state.drawings.find((item) => item.id === shapeEl.dataset.drawingId);
+  if (!drawing) return;
+  const chartRect = dom.chartWrap.getBoundingClientRect();
+  const point = drawingPointFromEvent(event, chartRect);
+  if (!point) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  state.selectedDrawingId = drawing.id;
+  const handle = handleEl?.dataset.drawingHandle || "move";
+  state.drawingEdit = {
+    drawingId: drawing.id,
+    handle,
+    pointerId: event.pointerId,
+    chartRect,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    startLogical: point.logical,
+    startRawPrice: point.rawPrice,
+    moved: false,
+    undoSnapshot: captureWorkspaceSnapshot(),
+    origin: {
+      startTime: drawing.startTime,
+      endTime: drawing.endTime,
+      startPrice: drawing.startPrice,
+      endPrice: drawing.endPrice,
+      minTime: Math.min(drawing.startTime, drawing.endTime),
+      maxTime: Math.max(drawing.startTime, drawing.endTime),
+      highPrice: Math.max(drawing.startPrice, drawing.endPrice),
+      lowPrice: Math.min(drawing.startPrice, drawing.endPrice),
+      startLogical: candleLogicalAt(drawing.startTime),
+      endLogical: candleLogicalAt(drawing.endTime),
+    },
+  };
+  state.chart.applyOptions({ handleScroll: false, handleScale: false });
+  document.body.classList.add("is-editing-drawing");
+  renderDrawings();
+}
+
+function applyDrawingEditMove(event) {
+  const edit = state.drawingEdit;
+  if (!edit || event.pointerId !== edit.pointerId) return;
+  const drawing = state.drawings.find((item) => item.id === edit.drawingId);
+  if (!drawing) return;
+  const point = drawingPointFromEvent(event, edit.chartRect);
+  if (!point) return;
+  if (Math.hypot(event.clientX - edit.startClientX, event.clientY - edit.startClientY) >= 3) {
+    edit.moved = true;
+  }
+  const o = edit.origin;
+  if (drawing.type === "hline") {
+    const nextPrice = edit.handle === "mid"
+      ? point.price
+      : snapPriceWithMagnet(o.startPrice + (point.rawPrice - edit.startRawPrice), point.time, point.y);
+    drawing.startPrice = nextPrice;
+    drawing.endPrice = nextPrice;
+  } else if (edit.handle === "move") {
+    const dLogical = point.logical - edit.startLogical;
+    const dPrice = point.rawPrice - edit.startRawPrice;
+    drawing.startTime = candleTimeAtLogical(o.startLogical + dLogical);
+    drawing.endTime = candleTimeAtLogical(o.endLogical + dLogical);
+    drawing.startPrice = roundPrice(o.startPrice + dPrice);
+    drawing.endPrice = roundPrice(o.endPrice + dPrice);
+  } else if (drawing.type === "line") {
+    if (edit.handle === "start") {
+      drawing.startTime = point.time;
+      drawing.startPrice = point.price;
+    } else if (edit.handle === "end") {
+      drawing.endTime = point.time;
+      drawing.endPrice = point.price;
+    }
+  } else if (drawing.type === "rectangle") {
+    if (edit.handle === "nw") {
+      drawing.startTime = point.time;
+      drawing.endTime = o.maxTime;
+      drawing.startPrice = point.price;
+      drawing.endPrice = o.lowPrice;
+    } else if (edit.handle === "ne") {
+      drawing.startTime = o.minTime;
+      drawing.endTime = point.time;
+      drawing.startPrice = point.price;
+      drawing.endPrice = o.lowPrice;
+    } else if (edit.handle === "sw") {
+      drawing.startTime = point.time;
+      drawing.endTime = o.maxTime;
+      drawing.startPrice = o.highPrice;
+      drawing.endPrice = point.price;
+    } else if (edit.handle === "se") {
+      drawing.startTime = o.minTime;
+      drawing.endTime = point.time;
+      drawing.startPrice = o.highPrice;
+      drawing.endPrice = point.price;
+    }
+  }
+  scheduleOverlayRender(DRAWING_OVERLAY);
+}
+
+function finishDrawingEdit(event) {
+  const edit = state.drawingEdit;
+  if (!edit || (event.pointerId !== undefined && event.pointerId !== edit.pointerId)) return;
+  if (event.type === "pointerup" && Number.isFinite(event.clientX)) {
+    applyDrawingEditMove(event);
+  }
+  state.drawingEdit = null;
+  restoreChartNavigation();
+  if (edit.moved) {
+    state.suppressDrawingClick = true;
+    pushUndoSnapshot(edit.undoSnapshot);
+    persistDrawings();
+  }
+  scheduleOverlayRender(DRAWING_OVERLAY);
+}
+
 function applyDrawingMove(event) {
   if (!state.drawingDraft || event.pointerId !== state.drawingDraft.pointerId) return;
   const point = drawingPointFromEvent(event, state.drawingDraft.chartRect);
   if (!point) return;
   state.drawingDraft.endTime = point.time;
   state.drawingDraft.endPrice = point.price;
+  if (state.drawingDraft.type === "hline") {
+    state.drawingDraft.startPrice = point.price;
+  }
   scheduleOverlayRender(DRAWING_OVERLAY);
 }
 
 function moveDrawing(event) {
+  if (state.drawingEdit && event.pointerId === state.drawingEdit.pointerId) {
+    applyDrawingEditMove(event);
+    return;
+  }
   if (!state.drawingDraft || event.pointerId !== state.drawingDraft.pointerId) return;
   state.pendingDrawingMove = { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId };
   if (state.drawingFrame !== null) return;
@@ -3795,6 +4094,10 @@ function flushDrawingMove() {
 }
 
 function finishDrawing(event) {
+  if (state.drawingEdit) {
+    finishDrawingEdit(event);
+    return;
+  }
   if (!state.drawingDraft || event.pointerId !== state.drawingDraft.pointerId) return;
   if (event.type === "pointerup") {
     state.pendingDrawingMove = { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId };
@@ -3806,18 +4109,24 @@ function finishDrawing(event) {
   state.suppressDrawingClick = true;
   restoreChartNavigation();
 
-  if (distance >= 7) {
+  if (draft.type === "hline" || distance >= 7) {
+    pushUndoSnapshot();
     const plan = state.chartView === "selected" && !state.selectedOverlayId ? currentPlan() : null;
+    const hlinePrice = draft.type === "hline" ? draft.endPrice : draft.startPrice;
     const drawing = {
       id: makeOrderId(),
       type: draft.type,
       startTime: draft.startTime,
       endTime: draft.endTime,
-      startPrice: draft.startPrice,
+      startPrice: hlinePrice,
       endPrice: draft.endPrice,
       linkedPlanId: plan?.id || null,
       contextLabel: plan ? getPlanLabel(plan) : "",
-      purpose: draft.type === "rectangle" ? "reaction-entry-zone" : "analysis-line",
+      purpose: draft.type === "rectangle"
+        ? "reaction-entry-zone"
+        : draft.type === "hline"
+          ? "horizontal-level"
+          : "analysis-line",
       createdAt: new Date().toISOString(),
     };
     state.drawings.push(drawing);
@@ -3825,7 +4134,9 @@ function finishDrawing(event) {
     persistDrawings();
     showToast(drawing.type === "rectangle"
       ? "Đã lưu vùng phản ứng · Entry tiềm năng."
-      : "Đã lưu đường phân tích trên chart.");
+      : drawing.type === "hline"
+        ? `Đã lưu đường ngang tại ${formatPrice(drawing.startPrice)}.`
+        : "Đã lưu đường phân tích trên chart.");
   }
   state.drawingMode = "select";
   scheduleOverlayRender(DRAWING_OVERLAY);
@@ -3836,6 +4147,7 @@ function cancelDrawingDraft() {
   state.drawingFrame = null;
   state.pendingDrawingMove = null;
   state.drawingDraft = null;
+  state.drawingEdit = null;
   restoreChartNavigation();
   renderDrawings();
 }
@@ -3855,11 +4167,26 @@ function selectDrawing(drawingId, focus = false) {
 function deleteSelectedDrawing() {
   const index = state.drawings.findIndex((drawing) => drawing.id === state.selectedDrawingId);
   if (index < 0) return;
+  pushUndoSnapshot();
   const [removed] = state.drawings.splice(index, 1);
   state.selectedDrawingId = null;
   persistDrawings();
   renderDrawings();
-  showToast(removed.type === "rectangle" ? "Đã xóa vùng phản ứng." : "Đã xóa đường phân tích.");
+  showToast(
+    removed.type === "rectangle"
+      ? "Đã xóa vùng phản ứng."
+      : removed.type === "hline"
+        ? "Đã xóa đường ngang."
+        : "Đã xóa đường phân tích.",
+    {
+      undo: () => {
+        state.drawings.splice(Math.min(index, state.drawings.length), 0, removed);
+        state.selectedDrawingId = removed.id;
+        persistDrawings();
+        renderDrawings();
+      },
+    },
+  );
 }
 
 function handleDrawingClick(event) {
@@ -3895,6 +4222,7 @@ function handleGlobalDrawingKey(event) {
     state.drawingMode = "select";
     cancelDrawingDraft();
     updateDrawingControls();
+    return;
   }
   if (!isEditing && ["Delete", "Backspace"].includes(event.key) && state.selectedDrawingId) {
     event.preventDefault();
@@ -3904,6 +4232,56 @@ function handleGlobalDrawingKey(event) {
   if (!isEditing && !event.repeat && ["Delete", "Backspace"].includes(event.key) && state.chartView === "selected" && state.selectedPlanId && !state.selectedOverlayId) {
     event.preventDefault();
     deletePlan(state.selectedPlanId);
+    return;
+  }
+  if (!isEditing && (event.metaKey || event.ctrlKey) && !event.altKey) {
+    if (event.code === "KeyZ") {
+      event.preventDefault();
+      if (event.shiftKey) redoWorkspaceAction();
+      else undoWorkspaceAction();
+      return;
+    }
+    if (event.code === "KeyY" && !event.shiftKey) {
+      event.preventDefault();
+      redoWorkspaceAction();
+      return;
+    }
+  }
+  if (!isEditing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
+    if (event.code === "KeyL") {
+      event.preventDefault();
+      armPositionPlacement("long");
+    } else if (event.code === "KeyS") {
+      event.preventDefault();
+      armPositionPlacement("short");
+    } else if (event.code === "KeyR") {
+      event.preventDefault();
+      setDrawingMode("rectangle");
+    } else if (event.code === "KeyT") {
+      event.preventDefault();
+      setDrawingMode("line");
+    } else if (event.code === "KeyH") {
+      event.preventDefault();
+      setDrawingMode("hline");
+    } else if (event.code === "KeyM") {
+      event.preventDefault();
+      setMagnetMode(!state.magnetMode, { notify: true });
+    } else if (event.key === "/") {
+      event.preventDefault();
+      setSymbolMenuOpen(true);
+    } else if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomChart(0.8);
+    } else if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      zoomChart(1.25);
+    } else if (
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      && !event.target.closest?.(".price-level, .position-width-handle, [role=\"tablist\"]")
+    ) {
+      event.preventDefault();
+      panChart(event.key === "ArrowLeft" ? -1 : 1);
+    }
   }
 }
 
@@ -4044,7 +4422,7 @@ function beginLevelDrag(event) {
   updateSelectionState();
   updatePlanVisuals();
   const rect = dom.chartWrap.getBoundingClientRect();
-  const y = Math.min(rect.height * 0.75, Math.max(8, event.clientY - rect.top));
+  const y = Math.min(mainPaneHeight() - 4, Math.max(8, event.clientY - rect.top));
   const startPrice = state.candleSeries.coordinateToPrice(y);
   if (!Number.isFinite(startPrice)) return;
 
@@ -4060,6 +4438,7 @@ function beginLevelDrag(event) {
     pointerId: event.pointerId,
     startPrice,
     chartRect: rect,
+    undoSnapshot: captureWorkspaceSnapshot(),
     startPlan: { entry: plan.entry, sl: plan.sl, tp: plan.tp },
   };
   state.chart.applyOptions({ handleScroll: false, handleScale: false });
@@ -4068,13 +4447,15 @@ function beginLevelDrag(event) {
 function applyLevelDrag(event) {
   if (!state.dragging || !state.candleSeries) return;
   const rect = state.dragging.chartRect;
-  const y = Math.min(rect.height * 0.75, Math.max(8, event.clientY - rect.top));
-  const price = state.candleSeries.coordinateToPrice(y);
-  if (!Number.isFinite(price)) return;
+  const y = Math.min(mainPaneHeight() - 4, Math.max(8, event.clientY - rect.top));
+  const rawPrice = state.candleSeries.coordinateToPrice(y);
+  if (!Number.isFinite(rawPrice)) return;
 
   const { level, planId, startPrice, startPlan } = state.dragging;
   const plan = state.plans.find((item) => item.id === planId);
   if (!plan) return;
+  const snapTime = leftEdgeEntryTime(plan) || state.candles.at(-1)?.t || Date.now();
+  const price = level === "entry" ? rawPrice : snapPriceWithMagnet(rawPrice, snapTime, y);
   if (level === "entry") {
     const delta = price - startPrice;
     plan.entry = roundPrice(startPlan.entry + delta);
@@ -4114,18 +4495,17 @@ function endLevelDrag(event) {
     state.pendingLevelDrag = { clientY: event.clientY, pointerId: state.dragging.pointerId };
   }
   flushLevelDrag();
-  state.dragging.button.classList.remove("is-dragging");
-  state.dragging.button.releasePointerCapture?.(state.dragging.pointerId);
+  const { button, pointerId, undoSnapshot } = state.dragging;
+  button.classList.remove("is-dragging");
+  button.releasePointerCapture?.(pointerId);
   document.body.classList.remove("is-dragging");
   state.dragging = null;
+  if (undoSnapshot) pushUndoSnapshot(undoSnapshot);
   persistDraftPlans();
   renderDraftPlans();
   syncPlanInputs();
   updatePlanVisuals();
-  state.chart.applyOptions({
-    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-    handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
-  });
+  restoreChartNavigation();
 }
 
 function adjustLevelWithKeyboard(event) {
@@ -4203,7 +4583,7 @@ function snapshotDrawingsForPlan(plan) {
 }
 
 function saveOrder(event) {
-  event.preventDefault();
+  event?.preventDefault?.();
   const plan = currentPlan();
   const calculation = calculatePlan(plan);
   if (!plan || !calculation.valid) return;
@@ -4260,6 +4640,7 @@ function orderResultOptions(order) {
 
 function renderOrders() {
   dom.emptyJournal.hidden = state.orders.length > 0;
+  if (dom.dockJournalBadge) dom.dockJournalBadge.textContent = String(state.orders.length);
   dom.ordersBody.innerHTML = state.orders
     .map((order) => {
       const sideLabel = order.side === "long" ? "LONG" : "SHORT";
@@ -4404,6 +4785,7 @@ function handleOrderTableClick(event) {
   }
 
   if (action.dataset.action === "delete") {
+    const removed = state.orders[index];
     if (state.selectedOverlayId === `saved:${order.id}`) {
       state.selectedOverlayId = null;
       if (state.chartView === "selected") state.chartView = "clean";
@@ -4412,7 +4794,14 @@ function handleOrderTableClick(event) {
     persistOrders();
     renderOrders();
     persistPlaybookJson();
-    showToast("Đã xóa lệnh mẫu và cập nhật JSON.");
+    showToast("Đã xóa lệnh mẫu và cập nhật JSON.", {
+      undo: () => {
+        state.orders.splice(Math.min(index, state.orders.length), 0, removed);
+        persistOrders();
+        renderOrders();
+        persistPlaybookJson({ successMessage: "Đã khôi phục lệnh mẫu." });
+      },
+    });
   }
 }
 
@@ -4424,6 +4813,22 @@ function handleDraftListClick(event) {
 }
 
 function handleOrderToolClick(event) {
+  const quickBtn = event.target.closest("[data-tool-action][data-plan-id]");
+  if (quickBtn) {
+    event.stopPropagation();
+    const planId = quickBtn.dataset.planId;
+    const action = quickBtn.dataset.toolAction;
+    if (state.selectedPlanId !== planId) selectPlan(planId);
+    if (action === "save") {
+      saveOrder(new Event("submit"));
+    } else if (action === "flip") {
+      const plan = currentPlan();
+      if (plan) setSide(plan.side === "long" ? "short" : "long");
+    } else if (action === "delete") {
+      deletePlan(planId);
+    }
+    return;
+  }
   const overlay = event.target.closest("[data-overlay-id]");
   if (overlay) {
     selectReadOnlyOverlay(overlay.dataset.overlayId);
@@ -4437,15 +4842,15 @@ function changeSymbol(nextSymbol) {
   const next = String(nextSymbol || "").trim().toUpperCase();
   if (!SUPPORTED_SYMBOLS.includes(next) || next === state.symbol) return;
 
+  closeLiveKlineStream();
   flushDraftPlanPersistence();
   state.marketController?.abort();
   state.symbol = next;
+  syncUrlState();
   state.marketMeta = defaultMarketMeta();
   state.candles = [];
   state.candleIndexByTime = new Map();
   state.volumeByTime.clear();
-  state.strategyTrades = [];
-  state.strategyAuditLoaded = false;
   state.userFeedback = [];
   state.keyVerdicts = [];
   state.selectedKeyId = null;
@@ -4459,13 +4864,18 @@ function changeSymbol(nextSymbol) {
   if (state.chartView === "selected") state.chartView = "clean";
   state.selectedDrawingId = null;
   state.drawingDraft = null;
+  state.drawingEdit = null;
   state.dragging = null;
+  state.undoStack = [];
+  state.redoStack = [];
+  state.rsiData = [];
 
   state.candleSeries?.setData([]);
-  state.candleSeries?.setMarkers([]);
+  state.candleMarkers?.setMarkers([]);
+  state.priceLineSeries?.setData([]);
+  state.lineMarkers?.setMarkers([]);
   state.volumeSeries?.setData([]);
   state.rsiSeries?.setData([]);
-  setActiveMethods(methodsForSymbol(next));
   updateInstrumentUi();
   loadDraftPlans();
   loadDrawings();
@@ -4480,19 +4890,10 @@ function changeSymbol(nextSymbol) {
   updateChartViewControls();
   syncPlanInputs();
   updatePlanVisuals();
-  setStrategyEmpty(
-    `Đang replay ${methodLabel(state.activeMethods)}…`,
-    `Đang tải nến ${next} và tính lại toàn bộ entry.`,
-    true,
-  );
   loadMarketData({ notify: true });
 }
 
 function bindEvents() {
-  dom.feedbackForm.addEventListener("submit", saveUserFeedback);
-  dom.feedbackClose.addEventListener("click", closeUserFeedback);
-  dom.feedbackCancel.addEventListener("click", closeUserFeedback);
-  dom.feedbackDelete.addEventListener("click", deleteUserFeedback);
   for (const input of [dom.entryInput, dom.slInput, dom.tpInput]) {
     input.addEventListener("input", readPlanInputs);
     input.addEventListener("change", () => {
@@ -4509,12 +4910,24 @@ function bindEvents() {
     button.addEventListener("click", () => setChartView(button.dataset.chartView));
   }
 
+  for (const button of dom.chartStyleButtons) {
+    button.addEventListener("click", () => setChartStyle(button.dataset.chartStyle));
+  }
+
   for (const button of dom.dockControls) {
     button.addEventListener("click", () => {
       const panel = button.dataset.dockPanel;
       setDockPanel(panel !== "closed" && state.dockPanel === panel ? "closed" : panel);
     });
   }
+
+  dom.dockMaximize?.addEventListener("click", () => {
+    if (state.dockPanel === "closed") setDockPanel("keyvol");
+    const maximized = !dom.bottomDock.classList.contains("is-maximized");
+    dom.bottomDock.classList.toggle("is-maximized", maximized);
+    dom.dockMaximize.setAttribute("aria-pressed", String(maximized));
+    window.requestAnimationFrame(() => scheduleOverlayRender());
+  });
 
   dom.addLongPlan.addEventListener("click", () => armPositionPlacement("long"));
   dom.addShortPlan.addEventListener("click", () => armPositionPlacement("short"));
@@ -4539,6 +4952,8 @@ function bindEvents() {
   for (const button of dom.drawingModeButtons) {
     button.addEventListener("click", () => setDrawingMode(button.dataset.drawingMode));
   }
+  dom.toggleMagnet?.addEventListener("click", () => setMagnetMode(!state.magnetMode, { notify: true }));
+  dom.toggleHideDrawings?.addEventListener("click", () => toggleChartLayer("draw"));
   dom.deleteDrawing.addEventListener("click", deleteSelectedDrawing);
   dom.drawingLayer.addEventListener("pointerdown", beginDrawing);
   dom.drawingLayer.addEventListener("click", handleDrawingClick);
@@ -4572,12 +4987,14 @@ function bindEvents() {
   bindTerminalChrome();
   dom.ordersBody.addEventListener("change", handleOrderTableChange);
   dom.ordersBody.addEventListener("click", handleOrderTableClick);
-  dom.strategyBody.addEventListener("click", handleStrategyTableClick);
   dom.keyvolBody.addEventListener("click", handleKeyVolumeTableClick);
 
   dom.fxdreamCardList?.addEventListener("click", handleFxdreamRailClick);
   for (const button of dom.fxdreamFilterButtons) {
     button.addEventListener("click", () => setFxdreamFilter(button.dataset.fxdreamFilter));
+  }
+  for (const button of dom.botFilterButtons) {
+    button.addEventListener("click", () => setBotFilter(button.dataset.botFilter));
   }
   dom.keyvolFunnel?.addEventListener("click", handleFunnelClick);
   dom.layerMenuButton?.addEventListener("click", (event) => {
@@ -4587,21 +5004,31 @@ function bindEvents() {
   dom.layerMenuList?.addEventListener("click", (event) => {
     const row = event.target.closest("[data-chart-layer]");
     if (!row) return;
-    // Phải chặn nổi bọt: `renderLayerMenu` thay innerHTML ngay trong lượt click này,
-    // nên khi event lên tới document thì node đã rời DOM và handler "bấm ra ngoài"
-    // tưởng là click bên ngoài rồi đóng bảng — không tắt được lớp thứ hai.
     event.stopPropagation();
     toggleChartLayer(row.dataset.chartLayer);
   });
-  // Bấm ra ngoài thì đóng bảng lớp; không có cái này thì nó che mất chart.
   document.addEventListener("click", (event) => {
-    if (!state.layerMenuOpen) return;
-    if (dom.layerMenu?.contains(event.target)) return;
-    setLayerMenuOpen(false);
+    if (state.layerMenuOpen && !dom.layerMenu?.contains(event.target)) {
+      setLayerMenuOpen(false);
+    }
+    if (state.keyvolSettingsOpen && !dom.keyvolSettingsWrap?.contains(event.target)) {
+      setKeyvolSettingsOpen(false);
+    }
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.layerMenuOpen) setLayerMenuOpen(false);
+    if (event.key === "Escape" && state.keyvolSettingsOpen) setKeyvolSettingsOpen(false);
   });
+  dom.keyvolSettingsBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setKeyvolSettingsOpen(!state.keyvolSettingsOpen);
+  });
+
+  dom.legendCollapseBtn?.addEventListener("click", () => {
+    const collapsed = dom.chartLegend.classList.toggle("is-collapsed");
+    dom.legendCollapseBtn.setAttribute("aria-expanded", String(!collapsed));
+  });
+  dom.rsiToggleBtn?.addEventListener("click", () => toggleChartLayer("rsi"));
 
   dom.keyvolPower.addEventListener("click", () => {
     state.keyvolFilters.enabled = !state.keyvolFilters.enabled;
@@ -4664,12 +5091,20 @@ function bindEvents() {
     if (item) toggleEvidencePin(Number(item.dataset.evidenceIndex));
   });
 
-  for (const button of dom.strategyFilterButtons) {
-    button.addEventListener("click", () => setStrategyFilter(button.dataset.strategyFilter));
-  }
-
   for (const tab of dom.fxdreamNavTabs) {
     tab.addEventListener("click", () => setFxdreamSubView(tab.dataset.fxdreamTab));
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const idx = dom.fxdreamNavTabs.indexOf(tab);
+      const nextIdx = (idx + (event.key === "ArrowRight" ? 1 : -1) + dom.fxdreamNavTabs.length) % dom.fxdreamNavTabs.length;
+      const nextTab = dom.fxdreamNavTabs[nextIdx];
+      setFxdreamSubView(nextTab.dataset.fxdreamTab);
+      nextTab.focus();
+    });
+  }
+  for (const button of dom.keyvolSubTabs) {
+    button.addEventListener("click", () => setKeyvolSubTab(button.dataset.keyvolSubtab));
   }
   if (dom.evidenceBackBtn) {
     dom.evidenceBackBtn.addEventListener("click", () => setFxdreamSubView("trades"));
@@ -4678,7 +5113,10 @@ function bindEvents() {
     dom.keyjudgeBackBtn.addEventListener("click", () => setFxdreamSubView("trades"));
   }
 
-  window.addEventListener("pagehide", flushDraftPlanPersistence);
+  window.addEventListener("pagehide", () => {
+    closeLiveKlineStream();
+    flushDraftPlanPersistence();
+  });
 }
 
 function setHistoryDays(days) {
@@ -4689,13 +5127,11 @@ function setHistoryDays(days) {
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   }
-  dom.auditRangeLabel.textContent = `${state.historyDays} ngày`;
-  state.strategyAuditLoaded = false;
-  setStrategyEmpty("Đang replay Turtle và Fast…", `Đang tải ${state.historyDays} ngày nến và tính lại toàn bộ entry.`, true);
+  syncUrlState();
   loadMarketData({ notify: true });
 }
 
-/** Thanh trên, thanh dưới chart, danh sách theo dõi và dải nút bảng phải. */
+/** Thanh trên, thanh dưới chart, danh sách theo dõi, kéo giãn panel và dải nút bảng phải. */
 function bindTerminalChrome() {
   dom.symbolButton.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -4703,9 +5139,20 @@ function bindTerminalChrome() {
   });
   dom.symbolSearch.addEventListener("input", filterSymbolOptions);
   dom.symbolSearch.addEventListener("keydown", (event) => {
+    const visible = dom.symbolOptions.filter((option) => !option.hidden);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      updateSymbolHighlight(state.symbolHighlightIndex + 1);
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      updateSymbolHighlight(state.symbolHighlightIndex - 1);
+      return;
+    }
     if (event.key !== "Enter") return;
-    const first = dom.symbolOptions.find((option) => !option.hidden);
-    if (first) pickSymbol(first.dataset.symbol);
+    const chosen = visible[state.symbolHighlightIndex] || visible[0];
+    if (chosen) pickSymbol(chosen.dataset.symbol);
   });
   for (const option of dom.symbolOptions) {
     option.addEventListener("click", () => pickSymbol(option.dataset.symbol));
@@ -4718,19 +5165,78 @@ function bindTerminalChrome() {
       setSymbolMenuOpen(false);
       dom.symbolButton.focus();
     }
-    // Alt+R: đặt lại chart như TradingView. Bỏ qua khi đang gõ trong ô nhập.
     if (event.altKey && event.code === "KeyR" && !event.target.closest?.("input, textarea, select")) {
       event.preventDefault();
       resetChartView();
+    }
+    if (event.altKey && event.code === "KeyL" && !event.target.closest?.("input, textarea, select")) {
+      event.preventDefault();
+      togglePriceScaleMode("log");
     }
   });
 
   for (const row of dom.watchlistRows) {
     row.addEventListener("click", () => changeSymbol(row.dataset.symbol));
   }
+  dom.watchlistToggle?.addEventListener("click", () => {
+    if (!dom.watchlistSection) return;
+    const collapsed = dom.watchlistSection.classList.toggle("is-collapsed");
+    dom.watchlistToggle.setAttribute("aria-expanded", String(!collapsed));
+  });
   for (const button of dom.sideViewButtons) {
-    button.addEventListener("click", () => setSideView(button.dataset.sideView));
+    button.addEventListener("click", () => setSideView(button.dataset.sideView, { toggleIfSame: true }));
   }
+
+  dom.sidebarResizer?.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dom.sidebarResizer.setPointerCapture?.(event.pointerId);
+    dom.sidebarResizer.classList.add("is-dragging");
+    document.body.classList.add("is-resizing-panel");
+    const onMove = (moveEvent) => {
+      const shellRect = dom.appShell.getBoundingClientRect();
+      const desired = Math.round(shellRect.right - moveEvent.clientX);
+      const clamped = Math.max(280, Math.min(560, desired));
+      dom.appShell.style.setProperty("--sidebar-size", `${clamped}px`);
+    };
+    const onUp = () => {
+      dom.sidebarResizer.classList.remove("is-dragging");
+      document.body.classList.remove("is-resizing-panel");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      scheduleOverlayRender();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  });
+
+  dom.dockResizer?.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || state.dockPanel === "closed") return;
+    event.preventDefault();
+    dom.dockResizer.setPointerCapture?.(event.pointerId);
+    dom.dockResizer.classList.add("is-dragging");
+    document.body.classList.add("is-resizing-dock");
+    dom.bottomDock.classList.remove("is-maximized");
+    const onMove = (moveEvent) => {
+      const shellRect = dom.appShell.getBoundingClientRect();
+      const desired = Math.round(shellRect.bottom - moveEvent.clientY - 34);
+      const clamped = Math.max(160, Math.min(560, desired));
+      dom.bottomDock.style.setProperty("--dock-height", `${clamped}px`);
+    };
+    const onUp = () => {
+      dom.dockResizer.classList.remove("is-dragging");
+      document.body.classList.remove("is-resizing-dock");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      scheduleOverlayRender();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  });
 
   for (const button of dom.chartNavButtons) {
     button.addEventListener("click", () => handleChartNav(button.dataset.chartNav));
@@ -4751,6 +5257,12 @@ function bindTerminalChrome() {
 }
 
 function bootstrap() {
+  readInitialUrlState();
+  for (const button of dom.historyButtons) {
+    const active = Number(button.dataset.historyDays) === state.historyDays;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
   updateInstrumentUi();
   loadDraftPlans();
   loadDrawings();
@@ -4762,6 +5274,13 @@ function bootstrap() {
   renderLayerMenu();
   renderFxdreamRail();
   setFxdreamSubView(state.fxdreamSubView);
+  setKeyvolSubTab(state.keyvolSubTab);
+  setSideView(state.sideView);
+  setDockPanel(state.dockPanel);
+  if (window.matchMedia?.("(max-width: 720px)").matches && dom.chartLegend) {
+    dom.chartLegend.classList.add("is-collapsed");
+    dom.legendCollapseBtn?.setAttribute("aria-expanded", "false");
+  }
   loadOrders();
   updateChartViewControls();
   updatePositionPlacementControls();

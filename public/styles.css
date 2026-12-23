@@ -73,6 +73,7 @@ select {
 button,
 select {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button {
@@ -481,78 +482,6 @@ a:focus-visible {
   z-index: 8;
   inset: 0;
   pointer-events: none;
-}
-
-.strategy-context-layer {
-  position: absolute;
-  z-index: 6;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.strategy-context {
-  opacity: 0.62;
-}
-
-.strategy-context.is-selected {
-  opacity: 1;
-}
-
-.strategy-context-window {
-  stroke-width: 0.75;
-}
-
-.strategy-context-line {
-  fill: none;
-  stroke-dasharray: 4 3;
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-
-.strategy-context.source-turtle .strategy-context-window {
-  fill: rgba(243, 186, 99, 0.07);
-  stroke: rgba(243, 186, 99, 0.24);
-}
-
-.strategy-context.source-turtle .strategy-context-line {
-  stroke: rgba(243, 186, 99, 0.9);
-}
-
-.strategy-context.source-fast .strategy-context-window {
-  fill: rgba(169, 139, 255, 0.07);
-  stroke: rgba(169, 139, 255, 0.24);
-}
-
-.strategy-context.source-fast .strategy-context-line {
-  stroke: rgba(185, 163, 255, 0.9);
-}
-
-.strategy-context.kind-confirmation .strategy-context-window {
-  stroke-dasharray: 2 2;
-}
-
-.strategy-context-tag {
-  rx: 3px;
-  ry: 3px;
-}
-
-.strategy-context.source-turtle .strategy-context-tag {
-  fill: rgba(34, 29, 20, 0.94);
-  stroke: rgba(243, 186, 99, 0.45);
-}
-
-.strategy-context.source-fast .strategy-context-tag {
-  fill: rgba(27, 23, 39, 0.94);
-  stroke: rgba(169, 139, 255, 0.48);
-}
-
-.strategy-context-tag-text {
-  fill: #dce2e1;
-  font: 650 7px var(--mono);
-  letter-spacing: 0.035em;
 }
 
 .drawing-layer {
@@ -1190,16 +1119,17 @@ body.is-drawing-shape * {
 
 .strategy-table {
   width: 100%;
+  min-width: 780px;
   border-collapse: collapse;
-  table-layout: fixed;
+  table-layout: auto;
 }
 
 .strategy-table th,
 .strategy-table td {
-  padding: 10px 11px;
+  padding: 8px;
   border-bottom: 1px solid rgba(36, 43, 49, 0.72);
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .strategy-table th {
@@ -1221,29 +1151,49 @@ body.is-drawing-shape * {
 
 .strategy-table th:first-child,
 .strategy-table td:first-child {
-  width: 105px;
+  width: 92px;
+  white-space: nowrap;
 }
 
 .strategy-table th:nth-child(2),
 .strategy-table td:nth-child(2) {
-  width: 75px;
+  width: 60px;
+  white-space: nowrap;
 }
 
 .strategy-table th:nth-child(3),
 .strategy-table td:nth-child(3) {
-  width: 78px;
+  width: 185px;
 }
 
 .strategy-table th:nth-child(4),
-.strategy-table td:nth-child(4),
+.strategy-table td:nth-child(4) {
+  width: 136px;
+  white-space: nowrap;
+}
+
 .strategy-table th:nth-child(5),
 .strategy-table td:nth-child(5) {
-  width: 118px;
+  max-width: 165px;
+}
+
+.strategy-table th:nth-child(6),
+.strategy-table td:nth-child(6) {
+  width: 106px;
+  white-space: nowrap;
+}
+
+.strategy-table th:nth-child(7),
+.strategy-table td:nth-child(7) {
+  width: 86px;
+  white-space: nowrap;
 }
 
 .strategy-table th:last-child,
 .strategy-table td:last-child {
-  width: 82px;
+  width: 70px;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .strategy-table tbody tr:hover {
@@ -1553,9 +1503,14 @@ body.is-drawing-shape * {
   padding: 5px 22px 5px 7px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: var(--surface-raised);
+  background-color: var(--surface-raised);
   color: var(--text-soft);
   font: 500 9px var(--sans);
+}
+
+.result-select option {
+  background-color: var(--surface-raised);
+  color: var(--text);
 }
 
 .result-select.status-tp {
@@ -2135,8 +2090,9 @@ body.is-drawing-shape * {
   color: #525d5c;
 }
 
-.note-field textarea:focus {
-  border-color: var(--border-strong);
+.note-field textarea:focus-visible {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
 }
 
 .save-order-button {
@@ -2244,180 +2200,47 @@ body.is-drawing-shape * {
   color: var(--text-soft);
 }
 
-.feedback-dialog {
-  width: min(560px, calc(100vw - 28px));
-  max-height: calc(100vh - 36px);
-  padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: #10151a;
-  color: var(--text);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.62);
-}
-
-.feedback-dialog::backdrop {
-  background: rgba(4, 7, 9, 0.78);
-  backdrop-filter: blur(3px);
-}
-
-.feedback-dialog form {
-  display: grid;
-}
-
-.feedback-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 18px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.feedback-header h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.feedback-close {
-  width: 40px;
-  height: 40px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 22px;
-}
-
-.feedback-close:hover {
-  background: var(--surface-soft);
-  color: var(--text);
-}
-
-.feedback-trade-summary {
-  margin: 0;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-soft);
-  font: 550 11px/1.55 var(--mono);
-}
-
-.feedback-verdicts {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
-  margin: 0;
-  padding: 16px 18px 8px;
-  border: 0;
-}
-
-.feedback-verdicts legend,
-.feedback-note > span {
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 650;
-}
-
-.feedback-verdicts label {
-  display: flex;
-  min-height: 48px;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #0b0f12;
-  color: var(--text-soft);
-  cursor: pointer;
-  font-size: 10px;
-}
-
-.feedback-verdicts label:has(input:checked) {
-  border-color: rgba(101, 169, 255, 0.62);
-  background: rgba(101, 169, 255, 0.08);
-}
-
-.feedback-verdicts input {
-  flex: 0 0 auto;
-  accent-color: var(--blue);
-}
-
-.feedback-note {
-  display: grid;
-  padding: 10px 18px 16px;
-}
-
-.feedback-note textarea {
-  min-height: 112px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #0a0e11;
-  color: var(--text);
-  font: 500 16px/1.5 var(--sans);
-  resize: vertical;
-}
-
-.feedback-actions {
-  display: flex;
-  gap: 8px;
-  padding: 12px 18px 16px;
-  border-top: 1px solid var(--border);
-}
-
-.feedback-actions > span {
-  flex: 1;
-}
-
-.feedback-actions button {
-  min-height: 42px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.feedback-delete {
-  background: transparent;
-  color: var(--red);
-}
-
-.feedback-delete[hidden] {
-  display: none;
-}
-
-.feedback-cancel {
-  background: var(--surface-raised);
-  color: var(--muted);
-}
-
-.feedback-save {
-  border-color: rgba(78, 226, 161, 0.45) !important;
-  background: var(--green-soft);
-  color: var(--green);
-}
-
 .toast {
   position: fixed;
   z-index: 100;
-  right: 18px;
-  bottom: 18px;
-  max-width: 340px;
-  padding: 10px 13px;
+  left: 64px;
+  bottom: 52px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 120px));
+  padding: 9px 13px;
   transform: translateY(18px);
   border: 1px solid rgba(78, 226, 161, 0.28);
   border-radius: 6px;
   background: #141b1a;
   color: var(--text-soft);
-  font-size: 10px;
+  font-size: 12px;
   opacity: 0;
   pointer-events: none;
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.38);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.45);
   transition: opacity 160ms ease, transform 160ms ease;
 }
 
 .toast.is-visible {
   transform: translateY(0);
   opacity: 1;
+  pointer-events: auto;
+}
+
+.toast-undo {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid rgba(79, 134, 255, 0.45);
+  border-radius: 4px;
+  background: rgba(41, 98, 255, 0.2);
+  color: #82b1ff;
+  font: 600 11.5px/1.2 var(--sans);
+}
+
+.toast-undo:hover {
+  background: rgba(41, 98, 255, 0.34);
+  color: #ffffff;
 }
 
 body.is-dragging,
@@ -3399,6 +3222,17 @@ body.is-width-dragging * {
   color: var(--amber);
 }
 
+.fxdream-card.is-trend .fxdream-branch {
+  background: rgba(169, 139, 255, 0.14);
+  color: #b9a2ff;
+}
+
+/* Lệnh đã khớp thật trên sàn: nền sáng để không đọc lẫn với lệnh bot chạy lại. */
+.fxdream-card.is-real .fxdream-branch {
+  background: var(--text);
+  color: var(--surface);
+}
+
 /* Lệnh đang mở: viền nét đứt + nhãn xanh dương, R chỉ là tạm tính. */
 .fxdream-card.is-open { border-style: dashed; border-left-style: solid; }
 
@@ -3746,6 +3580,9 @@ body.is-width-dragging * {
 /* `hidden` phải thắng display của các khối mới — nếu không thì bảng Lớp mở sẵn
    và dòng trạng thái "đang replay" vẫn hiện bên dưới danh sách thẻ đã render. */
 .fxdream-rail-empty[hidden],
+.fxdream-filters[hidden],
+.fxdream-filter[hidden],
+.readonly-position-zone[hidden],
 .layer-menu-list[hidden],
 .evidence-verdict[hidden],
 .evidence-chain[hidden],
@@ -3772,9 +3609,9 @@ body.is-width-dragging * {
 /* ══ Bảng Key Volume dưới chart ═════════════════════════════════════════════ */
 .keyvol-cue {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 
 .keyvol-cue em {
@@ -4053,6 +3890,7 @@ body.is-width-dragging * {
 }
 
 .symbol-option:hover,
+.symbol-option.is-highlighted,
 .symbol-option[aria-current="true"] {
   background: var(--surface-soft);
 }
@@ -4633,9 +4471,43 @@ body.is-width-dragging * {
 
 .side-head {
   display: flex;
-  min-height: 44px;
+  min-height: 40px;
   align-items: center;
-  padding: 0 12px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+}
+
+.side-head-toggle {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.side-head-toggle:hover {
+  background: var(--surface-soft);
+  color: #f0f3fa;
+}
+
+.side-head-toggle svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 150ms ease;
+}
+
+.watchlist.is-collapsed .side-head-toggle svg {
+  transform: rotate(-90deg);
 }
 
 .side-head h2 {
@@ -4731,14 +4603,15 @@ body.is-width-dragging * {
 .fxdream-nav-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 6px 8px;
   border-radius: 6px;
   color: var(--text-soft);
   font: 600 11.5px/1 var(--sans);
+  white-space: nowrap;
   background: transparent;
   cursor: pointer;
-  transition: all 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   border: 1px solid transparent;
 }
 
@@ -4792,7 +4665,7 @@ body.is-width-dragging * {
   color: var(--text-soft);
   font: 600 11px var(--sans);
   cursor: pointer;
-  transition: all 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   flex: none;
 }
 
@@ -5061,7 +4934,25 @@ body.is-width-dragging * {
   }
 
   .chart-nav {
-    opacity: 1;
+    display: none;
+  }
+
+  .chart-realtime {
+    right: 76px;
+    bottom: 34px;
+  }
+
+  .tv-topbar {
+    padding-top: max(4px, env(safe-area-inset-top));
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+
+  .toast {
+    left: 12px;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    max-width: none;
   }
 }
 
@@ -5095,4 +4986,944 @@ body.is-width-dragging * {
 .dock-hint {
   color: var(--muted);
   font-size: 12px;
+}
+
+/* ══ TradingView Supercharts UI/UX Upgrade ═══════════════════════════════════ */
+
+/* 1. Topbar: Chart Style Switcher & KBD hints */
+.tv-kbd {
+  margin-left: 2px;
+  padding: 2px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--canvas);
+  color: var(--muted);
+  font: 600 10px/1.2 var(--mono);
+}
+
+.chart-style-btn {
+  width: 34px;
+  height: 34px;
+  color: var(--text-soft);
+}
+
+.chart-style-btn.is-active {
+  background: rgba(41, 98, 255, 0.18);
+  color: #82b1ff;
+}
+
+.chart-view-switch {
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+
+.chart-view-button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.chart-view-button.is-active {
+  background: rgba(41, 98, 255, 0.18);
+  color: #82b1ff;
+}
+
+/* 2. Left Drawing Toolbar: Tooltips with Keyboard Shortcuts */
+.drawing-tool > span {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: #f0f3fa;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.drawing-tool:hover > span,
+.drawing-tool:focus-visible > span {
+  display: inline-flex;
+}
+
+.drawing-tool > span kbd {
+  padding: 2px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--canvas);
+  color: var(--text-soft);
+  font: 600 10px/1 var(--mono);
+}
+
+/* 3. Chart Legend: Collapse toggle, Live Bar Countdown, Indicator Eye */
+.legend-collapse-btn {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  padding: 0;
+  border-radius: 4px;
+  background: rgba(30, 34, 45, 0.78);
+  color: var(--text-soft);
+  pointer-events: auto;
+  transition: transform 140ms ease, background 120ms ease, color 120ms ease;
+}
+
+.legend-collapse-btn:hover {
+  background: var(--surface-soft);
+  color: #f0f3fa;
+}
+
+.legend-collapse-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 150ms ease;
+}
+
+.chart-legend.is-collapsed .legend-collapse-btn svg {
+  transform: rotate(-90deg);
+}
+
+.chart-legend.is-collapsed .legend-indicators {
+  display: none;
+}
+
+.legend-indicators {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.legend-countdown {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid rgba(41, 98, 255, 0.32);
+  border-radius: 4px;
+  background: rgba(41, 98, 255, 0.12);
+  color: #82b1ff;
+  font: 600 11px/1.35 var(--mono);
+}
+
+.legend-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(19, 23, 34, 0.72);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.legend-eye-btn:hover {
+  background: var(--surface-soft);
+  color: #f0f3fa;
+}
+
+.legend-eye-btn.is-off {
+  opacity: 0.45;
+}
+
+.legend-eye-btn svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.legend-rsi.is-off {
+  opacity: 0.45;
+}
+
+/* 4. RSI Sub-pane Floating Header (native Lightweight Charts v5 pane) */
+.rsi-pane-divider {
+  position: absolute;
+  z-index: 6;
+  top: var(--rsi-divider-top, 79%);
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(19, 23, 34, 0.72);
+  pointer-events: none;
+}
+
+.rsi-pane-divider[hidden] {
+  display: none !important;
+}
+
+.rsi-pane-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font: 600 11px/1 var(--sans);
+  letter-spacing: 0.02em;
+}
+
+.rsi-pane-label em {
+  color: #b39ddb;
+  font: 600 11.5px/1 var(--mono);
+  font-style: normal;
+}
+
+/* Key Volume settings popover & compact legend */
+.keyvol-settings-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.keyvol-settings-btn {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.keyvol-settings-btn:hover,
+.keyvol-settings-btn[aria-expanded="true"] {
+  background: var(--surface-soft);
+  color: #f0f3fa;
+}
+
+.keyvol-settings-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.keyvol-settings-popover {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  min-width: 240px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+.keyvol-settings-popover[hidden] {
+  display: none;
+}
+
+.keyvol-settings-title {
+  color: #f0f3fa;
+  font: 600 12px/1.2 var(--sans);
+}
+
+.keyvol-settings-popover .keyvol-range {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.keyvol-settings-popover .keyvol-range input {
+  width: 100%;
+}
+
+.keyvol-settings-popover .keyvol-check {
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+/* Magnet tool & Editable Drawing Handles */
+.drawing-tool.drawing-magnet.is-active {
+  background: rgba(41, 98, 255, 0.22);
+  color: #82b1ff;
+}
+
+.chart-drawing {
+  cursor: move;
+}
+
+.chart-drawing.is-selected .drawing-rectangle-hit {
+  pointer-events: all;
+}
+
+.chart-drawing[data-drawing-type="hline"] {
+  cursor: ns-resize;
+}
+
+.drawing-handle {
+  fill: #131722;
+  stroke: var(--blue);
+  stroke-width: 2;
+  cursor: grab;
+  pointer-events: all;
+  transition: stroke 120ms ease, fill 120ms ease;
+}
+
+.drawing-handle:hover {
+  fill: var(--blue);
+  stroke: #ffffff;
+}
+
+.drawing-handle[data-drawing-handle="nw"],
+.drawing-handle[data-drawing-handle="se"] {
+  cursor: nwse-resize;
+}
+
+.drawing-handle[data-drawing-handle="ne"],
+.drawing-handle[data-drawing-handle="sw"] {
+  cursor: nesw-resize;
+}
+
+.drawing-handle[data-drawing-handle="mid"] {
+  cursor: ns-resize;
+}
+
+body.is-editing-drawing,
+body.is-editing-drawing * {
+  user-select: none !important;
+}
+
+/* 5. TradingView Position Tool: Pills, Circular Handles & Quick Floating Bar */
+.tv-rr-pill {
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(19, 23, 34, 0.92);
+  color: #f0f3fa;
+  font: 600 11.5px/1 var(--mono);
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.tv-level-pill {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  padding: 2px 7px;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  font: 600 10.5px/1.25 var(--mono);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.tv-level-pill.is-tp {
+  background: #089981;
+  color: #ffffff;
+}
+
+.tv-level-pill.is-entry {
+  background: #2962ff;
+  color: #ffffff;
+}
+
+.tv-level-pill.is-sl {
+  background: #f23645;
+  color: #ffffff;
+}
+
+.position-tool.is-selected .tv-level-pill,
+.position-tool:hover .tv-level-pill,
+.position-tool.is-hovered .tv-level-pill {
+  opacity: 1;
+}
+
+.tv-handle-dot {
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  width: 9px;
+  height: 9px;
+  transform: translateY(-50%);
+  border: 2px solid var(--level-color, var(--blue));
+  border-radius: 50%;
+  background: #131722;
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.position-tool.is-selected .tv-handle-dot,
+.price-level:hover .tv-handle-dot,
+.price-level.is-dragging .tv-handle-dot {
+  opacity: 1;
+}
+
+.price-level:hover .tv-handle-dot,
+.price-level.is-dragging .tv-handle-dot {
+  transform: translateY(-50%) scale(1.2);
+}
+
+.position-quick-bar {
+  position: absolute;
+  top: var(--tool-top, var(--tool-entry-y));
+  left: var(--tool-left);
+  z-index: 8;
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  transform: translateY(calc(-100% - 14px));
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: rgba(30, 34, 45, 0.96);
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.position-quick-bar.is-bar-below {
+  top: calc(var(--tool-top, 0px) + var(--tool-height, 0px));
+  transform: translateY(14px);
+}
+
+.position-tool.is-selected .position-quick-bar {
+  display: inline-flex;
+}
+
+.position-quick-bar[hidden] {
+  display: none !important;
+}
+
+.position-quick-badge {
+  padding: 2px 6px;
+  border-radius: 3px;
+  font: 700 10.5px/1.2 var(--sans);
+  letter-spacing: 0.04em;
+}
+
+.position-quick-badge.long {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.position-quick-badge.short {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.position-quick-bar time {
+  padding: 0 4px 0 2px;
+  color: var(--muted);
+  font: 500 11px/1 var(--mono);
+}
+
+.position-quick-btn {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font: 600 11px/1.2 var(--sans);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.position-quick-btn:hover {
+  background: rgba(41, 98, 255, 0.22);
+  color: #82b1ff;
+}
+
+.position-quick-btn.is-save {
+  background: rgba(41, 98, 255, 0.22);
+  color: #82b1ff;
+}
+
+.position-quick-btn.is-save:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.position-quick-btn.is-del:hover {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+/* 6. Horizontal Line Drawing */
+.drawing-hline {
+  stroke: #f3ba63;
+  stroke-dasharray: 6 4;
+  stroke-width: 1.5;
+}
+
+.chart-drawing:hover .drawing-hline,
+.chart-drawing.is-selected .drawing-hline {
+  stroke: #ffd584;
+  stroke-width: 2.2;
+}
+
+.drawing-hline-bg {
+  fill: rgba(30, 34, 45, 0.95);
+  stroke: rgba(243, 186, 99, 0.65);
+}
+
+.drawing-hline-label {
+  fill: #f3ba63;
+  font: 600 10.5px var(--mono);
+}
+
+/* 7. Status Bar metadata */
+.statusbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.statusbar-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.statusbar-sep,
+.scale-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+/* 8. Interactive Resizers & Collapsible Panels */
+.tv-sidebar {
+  position: relative;
+}
+
+.sidebar-resizer {
+  position: absolute;
+  z-index: 30;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.sidebar-resizer:hover,
+.sidebar-resizer.is-dragging {
+  background: var(--accent);
+}
+
+@media (min-width: 981px) {
+  .app-shell.is-sidebar-collapsed .tv-body {
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+  }
+
+  .app-shell.is-sidebar-collapsed .side-content,
+  .app-shell.is-sidebar-collapsed .sidebar-resizer {
+    display: none;
+  }
+
+  .app-shell.is-sidebar-collapsed .tv-sidebar {
+    grid-template-columns: 48px;
+  }
+}
+
+.watchlist.is-collapsed .watchlist-body {
+  display: none;
+}
+
+.bottom-dock {
+  --dock-height: 270px;
+  position: relative;
+}
+
+.dock-resizer {
+  position: absolute;
+  z-index: 25;
+  top: -3px;
+  right: 0;
+  left: 0;
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.bottom-dock.is-collapsed .dock-resizer {
+  display: none;
+}
+
+.dock-resizer:hover,
+.dock-resizer.is-dragging {
+  background: var(--accent);
+}
+
+.dock-content {
+  height: var(--dock-height, 270px);
+  min-height: 160px;
+}
+
+.bottom-dock.is-maximized .dock-content {
+  height: min(56vh, 520px);
+}
+
+.dock-tabs {
+  background: var(--surface);
+  padding: 0 10px;
+  gap: 4px;
+}
+
+.dock-tab-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font: 600 10.5px/1.25 var(--mono);
+}
+
+.dock-tab.is-active .dock-tab-badge {
+  background: rgba(41, 98, 255, 0.24);
+  color: #82b1ff;
+}
+
+.dock-action-btn {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dock-action-btn:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.dock-action-btn[aria-pressed="true"] {
+  background: rgba(41, 98, 255, 0.18);
+  color: #82b1ff;
+}
+
+.dock-action-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bottom-dock.is-collapsed .dock-action-btn {
+  display: none;
+}
+
+.keyvol-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--canvas);
+  align-self: center;
+}
+
+.keyvol-subtab {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-soft);
+  font: 600 11.5px/1 var(--sans);
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.keyvol-subtab:hover {
+  color: #f0f3fa;
+}
+
+.keyvol-subtab.is-active {
+  background: rgba(41, 98, 255, 0.2);
+  color: #82b1ff;
+}
+
+.keyvol-funnel-pane[hidden],
+#keyvol-trades-pane[hidden] {
+  display: none;
+}
+
+body.is-resizing-panel,
+body.is-resizing-panel * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing-dock,
+body.is-resizing-dock * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+/* 9. Modernize Bottom Dock Tables & Metrics to TradingView Typography */
+.audit-metrics dt,
+.journal-metrics span {
+  font-size: 10.5px;
+}
+
+.audit-metrics dd,
+.journal-metrics strong {
+  font-size: 13px;
+}
+
+.strategy-table th,
+.orders-table th {
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.strategy-table td,
+.orders-table td {
+  color: var(--text);
+  font-size: 12px;
+  border-bottom-color: var(--border);
+}
+
+.audit-reason strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.audit-reason span,
+.audit-price-stack span,
+.audit-result span {
+  font-size: 11px;
+}
+
+.audit-focus-button,
+.row-action {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.side-pill {
+  font-size: 10.5px;
+  padding: 3px 7px;
+}
+
+.result-select {
+  font-size: 11.5px;
+}
+
+/* 10. Modernize Right Sidebar Order Planner to TradingView Style */
+.section-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.local-save-badge {
+  font-size: 11px;
+  background: var(--surface-raised);
+}
+
+.draft-positions {
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.draft-positions h3 {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.draft-positions header span {
+  font-size: 11px;
+}
+
+.draft-order-card {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.draft-copy strong {
+  font-size: 12px;
+  color: #f0f3fa;
+}
+
+.draft-copy strong em {
+  font-size: 11px;
+}
+
+.draft-copy small {
+  font-size: 11px;
+}
+
+.draft-empty {
+  font-size: 12px;
+}
+
+.selected-position-label {
+  font-size: 11.5px;
+}
+
+.selected-position-label strong,
+.selected-position-meta time {
+  font-size: 11.5px;
+}
+
+.side-switch {
+  background: var(--canvas);
+  border-color: var(--border);
+}
+
+.side-button {
+  font-size: 12px;
+  height: 36px;
+}
+
+.price-field {
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.price-field:focus-within {
+  border-color: var(--blue);
+  background: var(--surface-raised);
+}
+
+.price-field > span:first-child {
+  font-size: 12px;
+}
+
+.input-shell input {
+  font-size: 14px;
+}
+
+.input-shell em {
+  font-size: 11px;
+}
+
+.r-summary {
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.r-summary-head span,
+.r-breakdown span {
+  font-size: 10.5px;
+}
+
+.r-breakdown strong {
+  font-size: 12px;
+}
+
+.r-breakdown em {
+  font-size: 11px;
+}
+
+.validation-message {
+  font-size: 11.5px;
+}
+
+.note-field > span {
+  font-size: 12px;
+}
+
+.note-field > span em {
+  font-size: 11px;
+}
+
+.note-field textarea {
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.save-order-button {
+  height: 42px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.save-order-button:hover {
+  background: #1e53e5;
+}
+
+.save-order-button > span {
+  border-left-color: rgba(255, 255, 255, 0.22);
+  font-size: 11.5px;
+}
+
+.reset-plan-button {
+  font-size: 12px;
+}
+
+.method-card {
+  background: var(--surface-raised);
+  border-color: var(--border);
+}
+
+.method-card h3 {
+  font-size: 12.5px;
+  color: #f0f3fa;
+}
+
+.method-card p {
+  font-size: 11.5px;
+}
+
+.planner-footnote {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.toast {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  color: #f0f3fa;
+  font-size: 12.5px;
 }
