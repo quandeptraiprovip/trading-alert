@@ -8,8 +8,8 @@
  *     không bao giờ xung đột 409 Conflict hay cướp nút bấm của nhau.
  *   - Khoá chéo từng mã (`peerHolding`): khi bot này đang giữ vị thế hoặc lệnh chờ LIMIT trên BTCUSDT
  *     thì bot kia tự nhường slot (không đè lệnh, không báo nhầm "vị thế lạ"), trong khi XAUUSDT vẫn độc lập.
- *   - Cả 2 bot đều tuân cùng quy tắc: ban ngày 06:00–24:00 VN bắt buộc duyệt tay (hỗ trợ sửa SL/TP +
- *     tự tính lại đòn bẩy & volume), đêm khuya 00:00–06:00 VN tự vào lệnh với 1/2 volume.
+ *   - Cả 2 bot đều tuân cùng quy tắc: ban ngày 06:00–24:00 VN bắt buộc duyệt tay (hỗ trợ sửa entry/SL/TP +
+ *     tự tính lại đòn bẩy & volume; sửa entry thì thành LIMIT), đêm khuya 00:00–06:00 VN tự vào lệnh với 1/2 volume.
  *
  * Chạy: npm run bot:dual
  */
@@ -92,8 +92,10 @@ for (const symbol of SYMBOLS) {
     autoSlDuongLl1Default: true,
     enableEventKeyBranch: true,
     peerHolding: () => {
-      const c7 = c7BySym.get(symbol);
-      return c7?.getState().position ? `bot Trend ${PRESET_LABEL} đang giữ vị thế` : null;
+      const st = c7BySym.get(symbol)?.getState();
+      if (st?.position) return `bot Trend ${PRESET_LABEL} đang giữ vị thế`;
+      if (st?.working) return `bot Trend ${PRESET_LABEL} đang có lệnh chờ LIMIT`;
+      return null;
     },
     syncPeer: async () => {
       await c7BySym.get(symbol)?.syncFromExchange();
@@ -342,7 +344,8 @@ function startCommandListener(): void {
               telegram,
               [
                 `🤖 DUAL BOT · Trend ${PRESET_LABEL} + FX Dream (M15 & EventKey)`,
-                "• Ban ngày 06:00–24:00 VN: cả 2 bot đều hỏi duyệt tay (✅ Vào / ✏️ Sửa SL/TP tự tính lại đòn bẩy & volume / ❌ Bỏ).",
+                "• Ban ngày 06:00–24:00 VN: cả 2 bot đều hỏi duyệt tay (✅ Vào / ✏️ Sửa entry, SL, TP — tự tính lại đòn bẩy & volume / ❌ Bỏ).",
+                "• Sửa entry (vd: entry 86500 sl 85900): lệnh thành LIMIT ở giá đó, chờ khớp tối đa 4 giờ kể từ tín hiệu. Khớp là bot đặt SL.",
                 `• Ban đêm 00:00–06:00 VN: tự vào với 1/2 volume (C7 $${C7_RISK_USD / 2} · FX $${FX_RISK_USD / 2}).`,
                 `• Hạn duyệt: C7 ${APPROVAL_WINDOW_C7} · FX Dream 15p (Market) / 4h (Limit). Đang có lệnh vẫn gửi kèo mới lên duyệt tay (đóng lệnh cũ trước rồi bấm ✅ nếu muốn vào).`,
                 "",
@@ -447,7 +450,7 @@ async function main(): Promise<void> {
     `🤖 *DUAL BOT đã chạy (CẢ 2 BOT VÀO LỆNH THẬT)* · ${escapeMarkdown(symbolsLabel)}\n` +
     `• 📈 Trend ${escapeMarkdown(PRESET_LABEL)}: $${C7_RISK_USD}/L (đêm 00–06h: $${C7_RISK_USD / 2})\n` +
     `• 🎯 FX Dream (4 nhánh + 🔥 EventKey): $${FX_RISK_USD}/L (đêm 00–06h: $${FX_RISK_USD / 2})\n` +
-    `• Quy tắc chung: ban ngày duyệt tay (hỗ trợ ✏️ sửa SL/TP tự tính lại đòn bẩy & volume), đêm 00:00–06:00 VN tự vào 1/2 volume. Khi đang có lệnh vẫn đưa tín hiệu mới lên duyệt tay để bạn xem xét.\n\n` +
+    `• Quy tắc chung: ban ngày duyệt tay (hỗ trợ ✏️ sửa entry/SL/TP tự tính lại đòn bẩy & volume; sửa entry thì thành LIMIT), đêm 00:00–06:00 VN tự vào 1/2 volume. Khi đang có lệnh vẫn đưa tín hiệu mới lên duyệt tay để bạn xem xét.\n\n` +
     await healthText(),
   );
   startCommandListener();

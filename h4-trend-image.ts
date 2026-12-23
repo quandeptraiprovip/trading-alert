@@ -20,6 +20,8 @@ export interface H4ChartInput {
   title: string;
   subtitle: string;
   entry: number;
+  /** Chữ đứng trước giá vào trên thẻ bên phải (mặc định "VÀO"; "LIMIT" khi bạn đã sửa entry). */
+  entryLabel?: string;
   stop: number;
   /** TP cố định tuỳ chọn khi người dùng tự đặt lúc duyệt (null/undefined = chạy đuôi không trần TP). */
   target?: number | null;
@@ -234,7 +236,7 @@ export function buildH4ChartSvg(input: H4ChartInput): string {
   const slPct = (risk / input.entry) * 100;
   const tpRr = hasTp && risk > 0 ? Math.abs(tpTarget - input.entry) / risk : 0;
   const tags: { price: number; label: string; color: string; y: number }[] = [
-    { price: input.entry, label: `VÀO ${fmt(input.entry)}`, color: C.entry, y: yOf(input.entry) },
+    { price: input.entry, label: `${input.entryLabel ?? "VÀO"} ${fmt(input.entry)}`, color: C.entry, y: yOf(input.entry) },
     { price: input.stop, label: `SL ${fmt(input.stop)} (-${slPct.toFixed(1)}%)`, color: C.stop, y: yOf(input.stop) },
     hasTp
       ? { price: tpTarget, label: `TP ${fmt(tpTarget)} (+${tpRr.toFixed(1)}R)`, color: C.ref, y: yOf(tpTarget) }

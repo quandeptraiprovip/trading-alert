@@ -340,13 +340,17 @@ export class BinanceFutures {
     return r.algoId;
   }
 
-  /** Lệnh LIMIT GTC mở vị thế. Giá đã vượt qua mức (mua trên giá / bán dưới giá) thì khớp ngay như taker. */
-  async limitOrder(symbol: string, side: OrderSide, qty: number, price: number, clientId?: string): Promise<NewOrderResult> {
+  /**
+   * Lệnh LIMIT GTC mở vị thế. Giá đã vượt qua mức (mua trên giá / bán dưới giá) thì khớp ngay như taker.
+   * `goodTillMs`: SÀN tự huỷ lúc đó kể cả khi bot đã tắt (GTD — Binance đòi cách hiện tại > 600 giây).
+   */
+  async limitOrder(symbol: string, side: OrderSide, qty: number, price: number, clientId?: string, goodTillMs?: number): Promise<NewOrderResult> {
     const r = await this.signed<any>("POST", "/fapi/v1/order", {
       symbol: symbol.toUpperCase(),
       side,
       type: "LIMIT",
-      timeInForce: "GTC",
+      timeInForce: goodTillMs ? "GTD" : "GTC",
+      goodTillDate: goodTillMs ? Math.floor(goodTillMs / 1000) * 1000 : undefined,
       quantity: qty,
       price: this.roundPrice(symbol, price),
       newClientOrderId: clientId,
@@ -371,6 +375,23 @@ export class BinanceFutures {
       avgPrice: parseFloat(r.avgPrice ?? "0"),
       executedQty: parseFloat(r.executedQty ?? "0"),
     };
+  }
+
+  /** Tìm lệnh theo clientOrderId — dùng khi gọi đặt lệnh bị timeout, không biết lệnh đã lên sàn chưa. Null = chưa lên. */
+  async getOrderByClientId(symbol: string, clientId: string): Promise<NewOrderResult | null> {
+    try {
+      const r = await this.signed<any>("GET", "/fapi/v1/order", { symbol: symbol.toUpperCase(), origClientOrderId: clientId });
+      return {
+        orderId: r.orderId,
+        clientOrderId: r.clientOrderId,
+        status: r.status,
+        avgPrice: parseFloat(r.avgPrice ?? "0"),
+        executedQty: parseFloat(r.executedQty ?? "0"),
+      };
+    } catch (err: any) {
+      if (err?.response?.data?.code === -2013) return null; // Order does not exist
+      throw err;
+    }
   }
 
   /** Chốt MỘT PHẦN trên sàn: TAKE_PROFIT_MARKET algo reduceOnly với khối lượng cố định. */

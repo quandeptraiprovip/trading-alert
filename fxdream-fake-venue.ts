@@ -39,10 +39,14 @@ export class FakeVenue implements FxVenue {
     this.fill(side, qty, this.cur.close, true);
     return { orderId: this.id++, clientOrderId: "", status: "FILLED", avgPrice: this.cur.close, executedQty: qty };
   }
-  async limitOrder(_s: string, side: any, qty: number, price: number) {
-    const o = { orderId: this.id++, side, qty, price, status: "NEW", executedQty: 0, avgPrice: 0 };
+  async limitOrder(_s: string, side: any, qty: number, price: number, clientId = "") {
+    const o = { orderId: this.id++, clientOrderId: clientId, side, qty, price, status: "NEW", executedQty: 0, avgPrice: 0 };
     this.orders.push(o);
-    return { ...o, clientOrderId: "" };
+    return { ...o };
+  }
+  async getOrderByClientId(_s: string, clientId: string) {
+    const o = [...this.orders, ...this.done.values()].find((x) => x.clientOrderId === clientId);
+    return o ? { ...o } : null;
   }
   async getOrder(_s: string, id: number) {
     const o = this.orders.find((x) => x.orderId === id) ?? this.done.get(id);

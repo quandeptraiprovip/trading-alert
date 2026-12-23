@@ -8,9 +8,10 @@
  *   - `h4` (H4 T90/180)   : H4 15d/30d (90/180/120, SL 3×ATR), hạn duyệt 4h.
  *
  * An toàn thực chiến (dùng chung cả 3 preset):
- *   · Ban ngày (06:00–24:00 VN): bắt buộc hỏi ý duyệt Telegram (✅ Vào lệnh / ✏️ Sửa SL/TP / ❌ Bỏ qua).
+ *   · Ban ngày (06:00–24:00 VN): bắt buộc hỏi ý duyệt Telegram (✅ Vào lệnh / ✏️ Sửa giá / ❌ Bỏ qua).
  *   · Đêm khuya (00:00–06:00 VN): TỰ VÀO với 1/2 volume (1/2 rủi ro), trừ giờ đầu Vàng vừa mở lại sau cuối tuần.
- *   · Đòn bẩy tự chọn qua `pickLeverage` (thanh lý luôn cách entry ≥ 1.5×SL + 1%) và tự tính lại đòn bẩy + volume khi sửa SL/TP.
+ *   · Đòn bẩy tự chọn qua `pickLeverage` (thanh lý luôn cách entry ≥ 1.5×SL + 1%) và tự tính lại đòn bẩy + volume khi sửa entry/SL/TP.
+ *   · Sửa entry → lệnh thành LIMIT ở giá đó, sống 4 giờ kể từ tín hiệu (C7: huỷ sớm khi sóng H1 hết). Khớp → SL đặt ngay lượt kiểm tra kế tiếp.
  *   · Đặt MARKET xong đặt ngay `STOP_MARKET` cứng (và TP cố định nếu bạn đặt tay); đặt SL lỗi → ĐÓNG KHẨN CẤP ngay.
  *   · Siết Chandelier SHORT: đặt SL mới TRƯỚC, huỷ SL cũ SAU — không có 1 giây hở SL.
  *   · Khoá vị thế lạ trên sàn + hàng đợi `serial` tránh tick và nút bấm đụng nhau.
@@ -21,7 +22,7 @@ import path from "path";
 import axios from "axios";
 import { atomicWriteFileSync } from "./atomic-file";
 import type { Candle } from "./types";
-import { FxVenue, isNightVn, parseEditText, parsePrice, pickLeverage } from "./fxdream-live";
+import { FxVenue, isNightVn, MAX_EDIT_DEVIATION, parseEditText, parsePrice, pickLeverage } from "./fxdream-live";
 import {
   barMsOf,
   C7_MTF_CONFIG,
@@ -82,6 +83,8 @@ export interface H4Proposal {
   messageId: number | null;
   hasPhoto: boolean;
   status: H4ProposalStatus;
+  /** Bạn đã sửa entry → vào bằng LIMIT ở `entry` thay vì MARKET. */
+  editedEntry?: boolean;
   editedStop?: boolean;
   editedTarget?: boolean;
   retryable?: boolean;
@@ -110,6 +113,17 @@ export interface H4LivePosition {
   lastEvaluatedBarTime: number;
 }
 
+/** LIMIT đang chờ khớp (sau khi bạn sửa entry rồi duyệt). Chiều, SL, TP lấy từ `proposal` — đã đặt thì không sửa được nữa. */
+export interface H4Working {
+  /** Mã lệnh tự đặt, lưu TRƯỚC khi gửi: mất mạng hay bot tắt giữa chừng vẫn tra lại được lệnh trên sàn. */
+  clientId: string;
+  qty: number;
+  price: number;
+  leverage: number;
+  placedAt: number;
+  expiresAt: number;
+}
+
 interface H4State {
   version: 1;
   symbol: string;
@@ -118,6 +132,7 @@ interface H4State {
   /** Mốc openTime của nến đã đóng vị thế gần nhất (dùng đếm nến nghỉ cooldown chính xác cả qua cuối tuần Vàng). */
   lastExitBarTime: number;
   proposal: H4Proposal | null;
+  working: H4Working | null;
   position: H4LivePosition | null;
   editingProposalId: string | null;
   foreignLocked: boolean;
@@ -155,6 +170,19 @@ export interface H4TrendLiveOptions {
 const FAPI_KLINES_URL = "https://fapi.binance.com/fapi/v1/klines";
 /** Sau khi thị trường Vàng mở cửa lại sau cuối tuần, giờ đầu luôn hỏi tay (không tự vào ban đêm). */
 const REOPEN_ASK_MS = 60 * 60_000;
+/** Sửa entry → LIMIT sống 4 giờ kể từ tín hiệu (như FX Dream). */
+const LIMIT_LIFE_MS = 4 * 60 * 60_000;
+/** Binance đòi hạn tự huỷ trên sàn (GTD) cách hiện tại hơn 600 giây. */
+const GTD_MIN_MS = 11 * 60_000;
+/** Gửi LIMIT mà sàn không trả lời: chừng này sau vẫn không tra ra lệnh thì coi như nó không lên sàn. */
+const LIMIT_LOOKUP_GRACE_MS = 30_000;
+
+/** Sàn trả lời rõ là KHÔNG nhận lệnh. Mất mạng, timeout, 408, 5xx, -1006/-1007 thì chưa biết lệnh đã lên hay chưa. */
+function orderRejected(err: any): boolean {
+  const status = err?.response?.status;
+  const code = err?.response?.data?.code;
+  return status >= 400 && status < 500 && status !== 408 && code !== -1006 && code !== -1007;
+}
 
 function fmtPrice(n: number): string {
   const digits = Math.abs(n) >= 10_000 ? 1 : 2;
@@ -346,6 +374,7 @@ export class H4TrendLive {
       lastClosedBarTime: 0,
       lastExitBarTime: 0,
       proposal: null,
+      working: null,
       position: null,
       editingProposalId: null,
       foreignLocked: false,
@@ -386,7 +415,14 @@ export class H4TrendLive {
       this.saveState();
     }
     if (this.venue && this.isTradingReady()) {
+      if (this.state.working) {
+        // Preflight vừa đặt lại đòn bẩy mặc định cho mã này → trả về đúng mức đã tính cho LIMIT đang chờ.
+        await this.venue.setLeverage(this.symbolUpper, this.state.working.leverage)
+          .catch((err) => console.warn(`[${this.label} ${this.symbolUpper}] đặt lại đòn bẩy cho LIMIT lỗi:`, err));
+      }
       await this.reconcileWithExchange();
+    } else if (this.state.working) {
+      await sendTelegram(this.tg, `⚠️ ${this.label} ${this.symbolUpper}: còn LIMIT ${fmtPrice(this.state.working.price)} chờ trên sàn mà bot không giao dịch được — khớp sẽ KHÔNG có SL. Huỷ tay trên Binance.`, undefined);
     }
   }
 
@@ -442,6 +478,14 @@ export class H4TrendLive {
   }
 
   private async tickInner(): Promise<void> {
+    // LIMIT đang chờ xét TRƯỚC khi lấy nến: đã khớp là phải có SL ngay, kể cả khi API nến đang lỗi.
+    // Vừa khớp thì dừng lượt này: số vị thế trên sàn có thể cập nhật chậm hơn trạng thái lệnh, đối chiếu ngay dễ tưởng đã đóng rồi gỡ mất SL.
+    const waiting = this.state.working != null;
+    if (waiting) {
+      await this.manageWorking();
+      if (this.state.position) return;
+    }
+
     const candles = await this.loadEntryBars();
     const htfCandles = this.fetchHtfCandlesFn ? this.cleanBars(await this.fetchHtfCandlesFn()) : null;
 
@@ -465,6 +509,16 @@ export class H4TrendLive {
     const lastIdx = candles.length - 1;
     const lastBar = candles[lastIdx];
     const compass = this.preset === "c7" && htfCandles ? computeHtfCompass(htfCandles, this.c7Cfg.htf) : null;
+
+    // C7: entry sửa tay mà sóng H1 đã hết/đổi chiều → lý do vào lệnh không còn, bỏ LIMIT (đang chờ khớp hoặc chờ duyệt).
+    const lim = this.state.proposal?.editedEntry ? this.state.proposal : null;
+    const wave = compass && lim ? lookupCompassAt(compass, lastBar.openTime + M15_BAR_MS) : null;
+    if (lim && wave && wave.bias !== (lim.dir === "long" ? 1 : -1)) {
+      const why = "sóng H1 đã hết hoặc đổi chiều";
+      if (this.state.working) await this.manageWorking(why);
+      else if (lim.status === "pending" || (lim.status === "failed" && lim.retryable)) await this.expireProposal(lim, why);
+    }
+    if (waiting && this.state.position) return; // LIMIT vừa khớp trong lượt này (xem đầu hàm)
 
     // 3. Nếu đang giữ vị thế: xử lý TỪNG nến mới đóng (theo đúng thứ tự thời gian)
     if (this.state.position) {
@@ -531,6 +585,7 @@ export class H4TrendLive {
 
       const canPropose =
         !this.state.position
+        && !this.state.working
         && !this.state.foreignLocked
         && this.cooldownPassed(candles, lastBar.openTime)
         && (!this.state.proposal || this.state.proposal.status !== "pending")
@@ -550,6 +605,10 @@ export class H4TrendLive {
   private async reconcileWithExchange(): Promise<void> {
     if (!this.venue) return;
     try {
+      if (this.state.working) {
+        await this.manageWorking();
+        if (this.state.position) return;
+      }
       const exPos = await this.venue.getPosition(this.symbolUpper);
       const hasEx = Math.abs(exPos.positionAmt) > 1e-12;
       if (this.state.position && !hasEx) {
@@ -558,6 +617,11 @@ export class H4TrendLive {
           this.cachedCandles[this.cachedCandles.length - 1]?.openTime ?? this.now(),
         );
       } else if (!this.state.position && hasEx) {
+        if (this.state.working) {
+          // LIMIT của bot vừa khớp giữa hai lần hỏi → đặt SL; còn là lệnh bạn tự mở thì rút LIMIT để không chồng lên.
+          await this.manageWorking("sàn đang có vị thế khác cùng mã");
+          return;
+        }
         if (this.peerHolding()) {
           if (this.state.foreignLocked) {
             this.state.foreignLocked = false;
@@ -808,7 +872,7 @@ export class H4TrendLive {
   private proposalButtons(id: string, retry = false): InlineButton[] {
     return [
       { text: retry ? "🔁 Thử lại" : "✅ Vào lệnh", data: `h4:y:${id}` },
-      { text: "✏️ Sửa SL/TP", data: `h4:e:${id}` },
+      { text: "✏️ Sửa giá", data: `h4:e:${id}` },
       { text: "❌ Bỏ qua", data: `h4:n:${id}` },
     ];
   }
@@ -854,10 +918,12 @@ export class H4TrendLive {
     const lines = [
       header,
       sigLine,
-      `Vào ~${fmtPrice(p.entry)} · SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%${p.editedStop ? ", đã sửa tay" : ""})${tpStr}`,
+      `${p.editedEntry ? "LIMIT " : "Vào ~"}${fmtPrice(p.entry)} · SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%${p.editedStop ? ", đã sửa tay" : ""})${tpStr}`,
       `Rủi ro: $${riskUsd}${p.auto ? " (1/2 — tự vào đêm)" : ""} · ~${sz.qty} ${asset} · ${sz.leverage}x (ký quỹ ~$${fmtPrice(sz.margin)})`,
       exitLabel,
-      `Hạn duyệt tới ${formatTimeVn(p.expiresAt)}`,
+      p.editedEntry
+        ? `Lệnh chờ LIMIT ở entry bạn đặt, tự huỷ lúc ${formatTimeVn(p.expiresAt)} nếu chưa khớp`
+        : `Hạn duyệt tới ${formatTimeVn(p.expiresAt)}`,
     ];
     if (statusLine) lines.push("", statusLine);
     return lines.join("\n");
@@ -877,6 +943,7 @@ export class H4TrendLive {
     const tpFoot = p.target != null && sz.riskPerUnit > 0
       ? ` | TP cố định ${fmtPrice(p.target)} (+${(Math.abs(p.target - p.entry) / sz.riskPerUnit).toFixed(2)}R)`
       : "";
+    const entryFoot = `${p.editedEntry ? "LIMIT " : "Vào ~"}${fmtPrice(p.entry)}`;
     const sizingFoot = `Rủi ro $${riskUsd}${p.auto ? " (1/2 đêm)" : ""} · ~${sz.qty} ${asset} · ${sz.leverage}x (ký quỹ ~$${fmtPrice(sz.margin)})`;
 
     let chartInput: Parameters<typeof buildH4ChartSvg>[0];
@@ -901,7 +968,7 @@ export class H4TrendLive {
         showHourOnAxis: true,
         signalTime: p.signalTime,
         footer: [
-          `Vào ~${fmtPrice(p.entry)} | SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%)${tpFoot} | ${sizingFoot}`,
+          `${entryFoot} | SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%)${tpFoot} | ${sizingFoot}`,
           `Thoát tự động: đóng lệnh ngay khi sóng H1 (7d/14d, 4×ATR) kết thúc/đổi chiều | Mốc H1 hiện tại: ${p.midLevel > 0 ? fmtPrice(p.midLevel) : "—"}`,
         ],
       };
@@ -928,7 +995,7 @@ export class H4TrendLive {
         showHourOnAxis: true,
         signalTime: p.signalTime,
         footer: [
-          `Vào ~${fmtPrice(p.entry)} | SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%)${tpFoot} | ${sizingFoot}`,
+          `${entryFoot} | SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%)${tpFoot} | ${sizingFoot}`,
           p.dir === "long"
             ? `Thoát đuôi tự động: nến H1 đóng < MID ${dM}d (${fmtPrice(p.midLevel)}, chỉ dời lên) | Tối đa ${Math.round(this.cfg.maxHoldBars / 24)} ngày`
             : `Thoát đuôi tự động: Chandelier trail ${this.cfg.atrStopMult}×ATR (chỉ siết xuống) | Tối đa ${Math.round(this.cfg.maxHoldBars / 24)} ngày`,
@@ -954,7 +1021,7 @@ export class H4TrendLive {
         showHourOnAxis: false,
         signalTime: p.signalTime,
         footer: [
-          `Vào ~${fmtPrice(p.entry)} | SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%)${tpFoot} | ${sizingFoot}`,
+          `${entryFoot} | SL cứng ${fmtPrice(p.stop)} (-${slPct.toFixed(2)}%)${tpFoot} | ${sizingFoot}`,
           p.dir === "long"
             ? `Thoát đuôi tự động: nến H4 đóng < MID 20d (${fmtPrice(p.midLevel)}, chỉ dời lên) | Tối đa 60 ngày`
             : `Thoát đuôi tự động: Chandelier trail ${this.cfg.atrStopMult}×ATR (chỉ siết xuống) | Tối đa 60 ngày`,
@@ -962,6 +1029,7 @@ export class H4TrendLive {
       };
     }
 
+    if (p.editedEntry) chartInput.entryLabel = "LIMIT";
     const svg = buildH4ChartSvg(chartInput);
     const png = renderPng(svg);
     if (png) {
@@ -983,13 +1051,13 @@ export class H4TrendLive {
     else await editTelegramText(this.tg, p.messageId, text);
   }
 
-  private async expireProposal(p: H4Proposal): Promise<void> {
+  private async expireProposal(p: H4Proposal, why?: string): Promise<void> {
     p.status = "expired";
     p.retryable = false;
     if (this.state.editingProposalId === p.id) this.state.editingProposalId = null;
     this.saveState();
     this.logJournal("expired", { id: p.id, dir: p.dir });
-    await this.updateProposalMsg(p, `⌛ Hết hạn duyệt (${this.preset === "c7" ? "quá 30 phút" : `đã sang nến ${this.tfTag} mới`}).`);
+    await this.updateProposalMsg(p, `⌛ Hết hạn duyệt (${why ?? (p.editedEntry ? "quá 4 giờ" : this.preset === "c7" ? "quá 30 phút" : `đã sang nến ${this.tfTag} mới`)}).`);
   }
 
   async handleCallback(cb: TelegramCallback): Promise<void> {
@@ -1018,20 +1086,23 @@ export class H4TrendLive {
       this.saveState();
       const risk = Math.abs(p.entry - p.stop);
       const exTp = p.dir === "long" ? p.entry + 3 * risk : p.entry - 3 * risk;
+      const exEntry = p.dir === "long" ? p.entry - risk / 4 : p.entry + risk / 4;
       const curTp = p.target != null ? fmtPrice(p.target) : "chạy đuôi tự động";
       await sendTelegram(
         this.tg,
         [
-          `✏️ Sửa SL / TP cho ${formatSymbol(this.symbol)} ${p.dir.toUpperCase()} (vào ~${fmtPrice(p.entry)} · SL ${fmtPrice(p.stop)} · TP ${curTp}).`,
-          "Gõ SL và/hoặc TP mới (sẽ tự tính lại volume & đòn bẩy), ví dụ:",
+          `✏️ Sửa giá cho ${formatSymbol(this.symbol)} ${p.dir.toUpperCase()} (${p.editedEntry ? "LIMIT " : "vào ~"}${fmtPrice(p.entry)} · SL ${fmtPrice(p.stop)} · TP ${curTp}).`,
+          "Gõ một hoặc nhiều giá (sẽ tự tính lại volume & đòn bẩy), ví dụ:",
+          `entry ${plainPrice(exEntry)}`,
+          `entry ${plainPrice(exEntry)} sl ${plainPrice(p.stop)}`,
           `sl ${plainPrice(p.stop)} tp ${plainPrice(exTp)}`,
-          `sl ${plainPrice(p.stop)}`,
           `tp ${plainPrice(exTp)} (hoặc "tp 0" để bỏ TP cố định, chạy đuôi lại)`,
+          "Sửa entry thì lệnh thành LIMIT ở giá đó, sống 4 giờ kể từ tín hiệu. Không gõ SL thì SL giữ nguyên giá cũ.",
           `Gõ "huy" để thôi.`,
         ].join("\n"),
         undefined,
       );
-      return "Gõ SL / TP mới vào chat.";
+      return "Gõ giá mới vào chat.";
     });
   }
 
@@ -1058,40 +1129,47 @@ export class H4TrendLive {
       if (/^(huỷ|hủy|huy|cancel)$/iu.test(clean)) {
         this.state.editingProposalId = null;
         this.saveState();
-        await sendTelegram(this.tg, `Đã huỷ sửa SL/TP cho ${formatSymbol(this.symbol)}.`, undefined);
+        await sendTelegram(this.tg, `Đã huỷ sửa giá cho ${formatSymbol(this.symbol)}.`, undefined);
         return true;
       }
 
       const clearTp = /(?:^|\s)(?:tp\s*[:=]?\s*(?:0|off|none|bo|bỏ)|(?:bo|bỏ)\s+tp)(?:\s|$)/iu.test(clean);
       const parsed = parseEditText(text);
       const bareNum = !parsed && !clearTp ? parsePrice(text) : null;
+      const newEntry = parsed?.entry;
       const newStop = parsed?.stop ?? bareNum ?? undefined;
       const newTarget = clearTp ? null : parsed?.target;
 
-      if (newStop === undefined && newTarget === undefined) {
-        await sendTelegram(this.tg, `Không hiểu giá "${text}". Ví dụ: sl ${plainPrice(p.stop)} tp ${plainPrice(p.dir === "long" ? p.entry * 1.05 : p.entry * 0.95)} — hoặc gõ "huy".`, undefined);
+      if (newEntry === undefined && newStop === undefined && newTarget === undefined) {
+        await sendTelegram(this.tg, `Không hiểu giá "${text}". Ví dụ: entry ${plainPrice(p.entry)} sl ${plainPrice(p.stop)} tp ${plainPrice(p.dir === "long" ? p.entry * 1.05 : p.entry * 0.95)} — hoặc gõ "huy".`, undefined);
         return true;
       }
 
+      const nextEntry = newEntry ?? p.entry;
       const nextStop = newStop ?? p.stop;
-      if (newStop !== undefined) {
-        const validSide = p.dir === "long" ? nextStop < p.entry : nextStop > p.entry;
-        const stopPct = Math.abs(p.entry - nextStop) / p.entry;
+      const lastPx = this.cachedCandles[this.cachedCandles.length - 1]?.close ?? p.entry;
+      if (newEntry !== undefined && Math.abs(newEntry - lastPx) / lastPx > MAX_EDIT_DEVIATION) {
+        await sendTelegram(this.tg, `Entry ${fmtPrice(newEntry)} lệch ${((Math.abs(newEntry - lastPx) / lastPx) * 100).toFixed(0)}% so với giá hiện tại ${fmtPrice(lastPx)} — gõ nhầm? Gõ lại, hoặc gõ "huy".`, undefined);
+        return true;
+      }
+      if (newEntry !== undefined || newStop !== undefined) {
+        const validSide = p.dir === "long" ? nextStop < nextEntry : nextStop > nextEntry;
+        const stopPct = Math.abs(nextEntry - nextStop) / nextEntry;
         if (!validSide || stopPct < this.minStopPct || stopPct > this.maxStopPct) {
           await sendTelegram(
             this.tg,
-            `SL ${fmtPrice(nextStop)} không hợp lệ cho ${p.dir.toUpperCase()} (phải ${p.dir === "long" ? "<" : ">"} ${fmtPrice(p.entry)} và cách từ ${(this.minStopPct * 100).toFixed(2)}% tới ${(this.maxStopPct * 100).toFixed(0)}%).`,
+            `SL ${fmtPrice(nextStop)} không hợp lệ cho ${p.dir.toUpperCase()} (phải ${p.dir === "long" ? "<" : ">"} entry ${fmtPrice(nextEntry)} và cách từ ${(this.minStopPct * 100).toFixed(2)}% tới ${(this.maxStopPct * 100).toFixed(0)}%).`,
             undefined,
           );
           return true;
         }
         if (this.venue) {
           const filters = this.venue.getFilters(this.symbolUpper);
-          const sz = this.calcSizing(p.entry, nextStop, this.riskUsdFor(p));
-          if (sz.qty < filters.minQty || sz.qty * p.entry < filters.minNotional) {
+          const sz = this.calcSizing(nextEntry, nextStop, this.riskUsdFor(p));
+          if (sz.qty < filters.minQty || sz.qty * nextEntry < filters.minNotional) {
             await sendTelegram(
               this.tg,
-              `SL ${fmtPrice(nextStop)} quá xa: khối lượng tính lại chỉ ${sz.qty} (notional $${(sz.qty * p.entry).toFixed(1)}) < tối thiểu của sàn.`,
+              `SL ${fmtPrice(nextStop)} quá xa: khối lượng tính lại chỉ ${sz.qty} (notional $${(sz.qty * nextEntry).toFixed(1)}) < tối thiểu của sàn.`,
               undefined,
             );
             return true;
@@ -1101,18 +1179,25 @@ export class H4TrendLive {
 
       const nextTarget = newTarget !== undefined ? newTarget : (p.target ?? null);
       if (nextTarget != null) {
-        const validTpSide = p.dir === "long" ? nextTarget > p.entry : nextTarget < p.entry;
-        const tpPct = Math.abs(nextTarget - p.entry) / p.entry;
+        const validTpSide = p.dir === "long" ? nextTarget > nextEntry : nextTarget < nextEntry;
+        const tpPct = Math.abs(nextTarget - nextEntry) / nextEntry;
         if (!validTpSide || tpPct < 0.001) {
           await sendTelegram(
             this.tg,
-            `TP ${fmtPrice(nextTarget)} không hợp lệ cho ${p.dir.toUpperCase()} (phải ${p.dir === "long" ? ">" : "<"} ${fmtPrice(p.entry)} ít nhất 0.10%).`,
+            `TP ${fmtPrice(nextTarget)} không hợp lệ cho ${p.dir.toUpperCase()} (phải ${p.dir === "long" ? ">" : "<"} entry ${fmtPrice(nextEntry)} ít nhất 0.10%).`,
             undefined,
           );
           return true;
         }
       }
 
+      // Ảnh cũ còn ghi giá cũ → gỡ nút ở đó, kẻo bấm nhầm.
+      if (this.cachedCandles.length > 0) await this.updateProposalMsg(p, "✏️ Đã sửa — xem ảnh mới bên dưới.");
+      if (newEntry !== undefined) {
+        p.entry = this.venue ? this.venue.roundPrice(this.symbolUpper, newEntry) : newEntry;
+        p.editedEntry = true;
+        p.expiresAt = Math.max(p.expiresAt, p.createdAt + LIMIT_LIFE_MS);
+      }
       if (newStop !== undefined) {
         p.stop = nextStop;
         p.editedStop = true;
@@ -1125,7 +1210,13 @@ export class H4TrendLive {
       p.retryable = false;
       this.state.editingProposalId = null;
       if (this.cachedCandles.length > 0) {
-        const { msgId, hasPhoto } = await this.sendProposalMessage(p, this.cachedCandles, undefined, this.proposalButtons(p.id));
+        const crossed = p.editedEntry && (p.dir === "long" ? lastPx < p.entry : lastPx > p.entry);
+        const { msgId, hasPhoto } = await this.sendProposalMessage(
+          p,
+          this.cachedCandles,
+          crossed ? `⚠️ Giá hiện tại ${fmtPrice(lastPx)} đã qua mức LIMIT — đồng ý là khớp ngay ở giá thị trường.` : undefined,
+          this.proposalButtons(p.id),
+        );
         p.messageId = msgId;
         p.hasPhoto = hasPhoto;
       }
@@ -1185,16 +1276,18 @@ export class H4TrendLive {
     });
   }
 
+  private failProposal(p: H4Proposal, reply: string, statusLine: string, retryable = false): { ok: boolean; reply: string; statusLine: string } {
+    p.status = "failed";
+    p.retryable = retryable;
+    p.note = reply;
+    this.saveState();
+    return { ok: false, reply, statusLine };
+  }
+
   /** Thực thi đặt lệnh lên sàn (dùng chung cho cả duyệt tay & tự vào đêm khuya 1/2 volume). Phải gọi trong `serial`. */
   private async executeProposal(p: H4Proposal): Promise<{ ok: boolean; reply: string; statusLine: string }> {
     const venue = this.venue!;
-    const fail = (reply: string, statusLine: string, retryable = false) => {
-      p.status = "failed";
-      p.retryable = retryable;
-      p.note = reply;
-      this.saveState();
-      return { ok: false, reply, statusLine };
-    };
+    const fail = (reply: string, statusLine: string, retryable = false) => this.failProposal(p, reply, statusLine, retryable);
 
     const peerBusy = this.peerHolding();
     if (peerBusy) {
@@ -1225,13 +1318,14 @@ export class H4TrendLive {
     const filters = venue.getFilters(this.symbolUpper);
     const roundedStop = venue.roundPrice(this.symbolUpper, p.stop);
     const targetRiskUsd = this.riskUsdFor(p);
-    const sz = this.calcSizing(refPrice, roundedStop, targetRiskUsd);
+    const plannedEntry = p.editedEntry ? p.entry : refPrice;
+    const sz = this.calcSizing(plannedEntry, roundedStop, targetRiskUsd);
     if (!(sz.riskPerUnit > 0)) {
       return fail("Khoảng SL bằng 0.", "❌ Khoảng SL bằng 0.");
     }
 
     const qty = sz.qty;
-    const notional = qty * refPrice;
+    const notional = qty * plannedEntry;
     if (qty < filters.minQty || notional < filters.minNotional) {
       return fail(
         "Khối lượng dưới mức tối thiểu của sàn.",
@@ -1256,8 +1350,9 @@ export class H4TrendLive {
       return fail("Lỗi đặt đòn bẩy — bấm Thử lại.", `⚠️ Lỗi kiểm tra số dư / đòn bẩy: ${msg}`, true);
     }
 
+    if (p.editedEntry) return this.placeLimit(p, qty, leverage);
+
     const openSide = p.dir === "long" ? "BUY" : "SELL";
-    const closeSide = p.dir === "long" ? "SELL" : "BUY";
     let fillPrice = refPrice;
     let fillQty = qty;
     try {
@@ -1269,6 +1364,100 @@ export class H4TrendLive {
       this.logJournal("error", { id: p.id, action: "marketOrder", msg });
       return fail("Đặt lệnh lỗi — bấm Thử lại.", `⚠️ Đặt lệnh thị trường lỗi: ${msg}`, true);
     }
+    return this.openFilled(p, fillQty, fillPrice, leverage);
+  }
+
+  /** Đặt LIMIT ở entry bạn sửa. `working` được lưu TRƯỚC khi gửi để không bao giờ có LIMIT khớp mà không ai đặt SL. */
+  private async placeLimit(p: H4Proposal, qty: number, leverage: number): Promise<{ ok: boolean; reply: string; statusLine: string }> {
+    const placedAt = this.now();
+    const w: H4Working = {
+      clientId: `trlm_${this.preset}_${p.id}_${placedAt.toString(36)}`.slice(0, 36),
+      qty, price: p.entry, leverage, placedAt, expiresAt: p.expiresAt,
+    };
+    this.state.working = w;
+    p.status = "approved";
+    p.retryable = false;
+    this.saveState();
+    try {
+      await this.venue!.limitOrder(this.symbolUpper, p.dir === "long" ? "BUY" : "SELL", qty, w.price, w.clientId, Math.max(w.expiresAt, placedAt + GTD_MIN_MS));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logJournal("error", { id: p.id, action: "limitOrder", msg });
+      if (orderRejected(err)) {
+        this.state.working = null;
+        return this.failProposal(p, "Đặt LIMIT lỗi — bấm Thử lại.", `⚠️ Đặt LIMIT lỗi: ${msg}`, true);
+      }
+      // Chưa biết lệnh đã lên sàn hay chưa → giữ `working`, các lượt sau tra theo clientId.
+      return {
+        ok: true,
+        reply: "Sàn chưa trả lời — bot đang kiểm tra LIMIT.",
+        statusLine: `⏳ Gửi LIMIT nhưng sàn chưa trả lời (${msg}) — bot tự kiểm tra, không lên được sàn sẽ báo bạn.`,
+      };
+    }
+    this.logJournal("limit-placed", { id: p.id, dir: p.dir, qty, price: w.price, stop: p.stop, leverage, expiresAt: w.expiresAt });
+
+    // Giá đã qua mức LIMIT thì khớp ngay → đặt SL luôn, không đợi lượt sau.
+    const done = await this.settleWorking().catch(() => null);
+    if (done) return { ok: this.state.position != null, reply: done.split("\n")[0], statusLine: done };
+    return {
+      ok: true,
+      reply: `Đã đặt LIMIT ${p.dir.toUpperCase()} @ ${fmtPrice(w.price)}`,
+      statusLine: `✅ Đã đặt LIMIT ${p.dir.toUpperCase()} ${qty} @ ${fmtPrice(w.price)} (${leverage}x, ký quỹ ~$${fmtPrice((qty * w.price) / leverage)}) · khớp là bot đặt SL ${fmtPrice(p.stop)} · tự huỷ lúc ${formatTimeVn(w.expiresAt)} nếu chưa khớp. Muốn bỏ sớm: huỷ trên Binance.`,
+    };
+  }
+
+  /** Theo dõi LIMIT mỗi lượt, báo Telegram khi nó có kết cục. `cancelWhy` = rút lệnh vì lý do này. */
+  private async manageWorking(cancelWhy?: string): Promise<void> {
+    const p = this.state.proposal;
+    if (!this.state.working || !p || !this.venue || !this.isTradingReady()) return;
+    const line = await this.settleWorking(cancelWhy);
+    if (!line) return;
+    await sendTelegram(this.tg, `📈 ${this.label} ${formatSymbol(this.symbol)}\n${line}`, undefined);
+    await this.updateProposalMsg(p, line, p.status === "failed" && p.retryable ? this.proposalButtons(p.id, true) : undefined);
+  }
+
+  /**
+   * Hỏi sàn LIMIT đang chờ ra sao. Trả dòng kết quả khi nó đã xong (khớp / huỷ / không lên sàn), null khi còn chờ.
+   * Mới khớp một phần → huỷ phần còn lại rồi đặt SL cho phần đã khớp, không để nó trần SL chờ khớp nốt.
+   */
+  private async settleWorking(cancelWhy?: string): Promise<string | null> {
+    const venue = this.venue!;
+    const w = this.state.working!;
+    const p = this.state.proposal!;
+    let why = cancelWhy ?? (this.now() >= w.expiresAt ? "hết hạn, giá chưa về tới" : undefined);
+    let ord = await venue.getOrderByClientId(this.symbolUpper, w.clientId);
+    if (ord && (ord.status === "PARTIALLY_FILLED" || (ord.status === "NEW" && why))) {
+      await venue.cancelOrder(this.symbolUpper, ord.orderId);
+      ord = await venue.getOrderByClientId(this.symbolUpper, w.clientId) ?? ord;
+    }
+    if (ord ? ord.status === "NEW" || ord.status === "PARTIALLY_FILLED" : this.now() - w.placedAt < LIMIT_LOOKUP_GRACE_MS) return null;
+
+    if (ord && ord.executedQty > 0) {
+      const { statusLine } = await this.openFilled(p, ord.executedQty, ord.avgPrice || w.price, w.leverage);
+      return `📥 LIMIT ĐÃ KHỚP${ord.executedQty < w.qty ? ` MỘT PHẦN (${ord.executedQty}/${w.qty}, phần còn lại đã huỷ)` : ""}\n${statusLine}`;
+    }
+
+    if (ord?.status === "EXPIRED") why ??= "hết hạn, giá chưa về tới"; // sàn tự huỷ trước đồng hồ của bot vài giây
+    const lost = !ord && !why;
+    const line = lost
+      ? "⚠️ LIMIT không lên được sàn (mất mạng lúc gửi) — bấm Thử lại."
+      : why
+        ? `⌛ Đã huỷ LIMIT ${fmtPrice(w.price)}: ${why}.`
+        : `ℹ️ LIMIT ${fmtPrice(w.price)} đã bị huỷ ngoài bot.`;
+    this.state.working = null;
+    p.status = lost ? "failed" : "expired";
+    p.retryable = lost;
+    p.note = line;
+    this.saveState();
+    this.logJournal("limit-expired", { id: p.id, dir: p.dir, price: w.price, why: lost ? "không lên được sàn" : why ?? "huỷ ngoài bot" });
+    return line;
+  }
+
+  /** Vừa có vị thế (MARKET hoặc LIMIT khớp): đặt SL cứng, TP nếu có, rồi ghi nhận vị thế. Phải gọi trong `serial`. */
+  private async openFilled(p: H4Proposal, fillQty: number, fillPrice: number, leverage: number): Promise<{ ok: boolean; reply: string; statusLine: string }> {
+    const venue = this.venue!;
+    const closeSide = p.dir === "long" ? "SELL" : "BUY";
+    const roundedStop = venue.roundPrice(this.symbolUpper, p.stop);
 
     // Đặt SL cứng ngay lập tức; nếu lỗi → đóng khẩn cấp ngay (không bao giờ để vị thế trần!)
     let stopAlgoId: number;
@@ -1285,7 +1474,9 @@ export class H4TrendLive {
         console.error(`[${this.label} ${this.symbolUpper}] ĐÓNG KHẨN CẤP THẤT BẠI:`, closeErr);
       }
       this.logJournal("error", { id: p.id, action: "emergency-close", slError: msg, closedOk });
-      return fail(
+      this.state.working = null;
+      return this.failProposal(
+        p,
         "Đặt SL lỗi — đã xử lý khẩn cấp.",
         closedOk
           ? `🚨 Đặt SL lỗi (${msg}) → ĐÃ ĐÓNG KHẨN CẤP vị thế an toàn.`
@@ -1315,6 +1506,10 @@ export class H4TrendLive {
     p.status = "approved";
     p.retryable = false;
     const realRiskUsd = Math.abs(fillPrice - roundedStop) * fillQty;
+    // LIMIT khớp sau nến tín hiệu → chỉ chấm các nến từ lúc khớp, không tính ngược những nến còn đang chờ.
+    const fromLimit = this.state.working != null;
+    const entryBarTime = fromLimit ? this.state.lastClosedBarTime : p.signalTime;
+    this.state.working = null;
     this.state.position = {
       proposalId: p.id,
       dir: p.dir,
@@ -1327,12 +1522,12 @@ export class H4TrendLive {
       tpAlgoId,
       riskUsd: realRiskUsd,
       autoNight: Boolean(p.auto),
-      entryBarTime: p.signalTime,
+      entryBarTime,
       openedAt: this.now(),
-      peak: p.dir === "long" ? Math.max(p.signalPeak, fillPrice) : Math.min(p.signalPeak, fillPrice),
+      peak: fromLimit ? fillPrice : p.dir === "long" ? Math.max(p.signalPeak, fillPrice) : Math.min(p.signalPeak, fillPrice),
       ratchetMid: p.midLevel,
       barsHeld: 0,
-      lastEvaluatedBarTime: p.signalTime,
+      lastEvaluatedBarTime: entryBarTime,
     };
     this.saveState();
 
@@ -1378,9 +1573,13 @@ export class H4TrendLive {
         `Đã giữ: ${pos.barsHeld}/${this.maxHoldBars} nến ${this.tfTag}`,
       ].join("\n");
     }
+    if (this.state.working && this.state.proposal) {
+      const { working: w, proposal: p } = this.state;
+      return `${head}\n⏳ LIMIT đang chờ khớp: ${p.dir.toUpperCase()} ${w.qty} @ ${fmtPrice(w.price)} (${w.leverage}x) · SL ${fmtPrice(p.stop)}${p.target != null ? ` · TP ${fmtPrice(p.target)}` : ""} (tự huỷ ${formatTimeVn(w.expiresAt)})`;
+    }
     if (this.state.proposal && this.state.proposal.status === "pending") {
       const p = this.state.proposal;
-      return `${head}\n⏳ Đang chờ duyệt: ${p.dir.toUpperCase()} ~${fmtPrice(p.entry)} · SL ${fmtPrice(p.stop)}${p.target != null ? ` · TP ${fmtPrice(p.target)}` : ""} (hạn ${formatTimeVn(p.expiresAt)})`;
+      return `${head}\n⏳ Đang chờ duyệt: ${p.dir.toUpperCase()} ${p.editedEntry ? "LIMIT " : "~"}${fmtPrice(p.entry)} · SL ${fmtPrice(p.stop)}${p.target != null ? ` · TP ${fmtPrice(p.target)}` : ""} (hạn ${formatTimeVn(p.expiresAt)})`;
     }
     const peerBusy = this.peerHolding();
     if (peerBusy) return `${head}\n⏸ Tạm nhường slot: ${peerBusy}.`;

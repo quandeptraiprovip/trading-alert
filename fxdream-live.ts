@@ -89,8 +89,9 @@ export interface FxVenue {
   setLeverage(symbol: string, leverage: number): Promise<void>;
   marketOrder(symbol: string, side: OrderSide, qty: number, clientId?: string): Promise<NewOrderResult>;
   marketClose(symbol: string, side: OrderSide, qty: number, clientId?: string): Promise<NewOrderResult>;
-  limitOrder(symbol: string, side: OrderSide, qty: number, price: number, clientId?: string): Promise<NewOrderResult>;
+  limitOrder(symbol: string, side: OrderSide, qty: number, price: number, clientId?: string, goodTillMs?: number): Promise<NewOrderResult>;
   getOrder(symbol: string, orderId: number): Promise<NewOrderResult>;
+  getOrderByClientId(symbol: string, clientId: string): Promise<NewOrderResult | null>;
   cancelOrder(symbol: string, orderId: number): Promise<void>;
   stopMarketClose(symbol: string, side: OrderSide, stopPrice: number, clientId?: string): Promise<number>;
   takeProfitMarketClose(symbol: string, side: OrderSide, stopPrice: number, clientId?: string): Promise<number>;
@@ -294,7 +295,7 @@ const MARKET_APPROVAL_MS = 15 * 60_000;
 /** Chờ bạn trả lời đề nghị dời SL trailing; hết giờ thì bot tự dời. Bấm ✏️ Sửa thì tính lại từ lúc bấm. */
 const TRAIL_CONFIRM_MS = 15 * 60_000;
 /** Giá sửa tay lệch quá mức này so với giá hiện tại thì coi là gõ nhầm (vd thừa/thiếu một chữ số). */
-const MAX_EDIT_DEVIATION = 0.2;
+export const MAX_EDIT_DEVIATION = 0.2;
 /** Sau khi thị trường mở lại, tín hiệu trong khoảng này luôn hỏi ý (không tự vào ban đêm). */
 const REOPEN_ASK_MS = 60 * 60_000;
 const PARTIAL_FRACTION = 0.33;

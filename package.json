@@ -15,6 +15,7 @@
     "dashboard": "ts-node dashboard-server.ts",
     "telegram:test": "ts-node telegram-test.ts",
     "test:h4-trend": "ts-node test-h4-trend.ts",
+    "test:h4-limit": "ts-node test-h4-trend-limit.ts",
     "test:key-volume": "ts-node test-key-volume.ts",
     "test:fxdream-live": "ts-node test-fxdream-live.ts",
     "test:fxdream": "ts-node test-fxdream-v2.ts",

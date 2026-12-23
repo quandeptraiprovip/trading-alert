@@ -193,7 +193,7 @@ function startCommandListener(): void {
               `📈 ${PRESET_TITLE}\n` +
               `/status — vị thế và đề nghị đang chờ duyệt\n` +
               `/health — code, cấu hình engine, sàn, số dư\n` +
-              `Mỗi tín hiệu ban ngày gửi ảnh + nút ✅ Vào lệnh / ✏️ Sửa SL/TP / ❌ Bỏ qua (hạn duyệt ${APPROVAL_WINDOW_LABEL}; sửa SL/TP sẽ tự tính lại đòn bẩy & volume).\n` +
+              `Mỗi tín hiệu ban ngày gửi ảnh + nút ✅ Vào lệnh / ✏️ Sửa giá / ❌ Bỏ qua (hạn duyệt ${APPROVAL_WINDOW_LABEL}; sửa entry/SL/TP sẽ tự tính lại đòn bẩy & volume, sửa entry thì thành LIMIT chờ tối đa 4 giờ).\n` +
               `Ban đêm 00:00–06:00 VN: tự vào với 1/2 volume ($${RISK_USD / 2}), trừ giờ đầu Vàng vừa mở lại sau cuối tuần.\n` +
               manageNote,
               undefined,
@@ -270,7 +270,7 @@ async function main(): Promise<void> {
   for (const bot of bots) await bot.start();
   await sendTelegram(
     telegram,
-    `📈 *${escapeMarkdown(PRESET_TITLE)} đã chạy* · ${escapeMarkdown(symbolsLabel)}\n${escapeMarkdown(engineLine())}\nChế độ: Ban ngày duyệt tay (hạn ${APPROVAL_WINDOW_LABEL}, hỗ trợ sửa SL/TP), đêm khuya 00:00–06:00 VN tự vào 1/2 volume ($${RISK_USD / 2}).\n\n${await healthText()}`,
+    `📈 *${escapeMarkdown(PRESET_TITLE)} đã chạy* · ${escapeMarkdown(symbolsLabel)}\n${escapeMarkdown(engineLine())}\nChế độ: Ban ngày duyệt tay (hạn ${APPROVAL_WINDOW_LABEL}, hỗ trợ sửa entry/SL/TP), đêm khuya 00:00–06:00 VN tự vào 1/2 volume ($${RISK_USD / 2}).\n\n${await healthText()}`,
   );
   startCommandListener();
   startLoops();
