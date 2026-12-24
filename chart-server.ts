@@ -11,6 +11,7 @@ import path from "path";
 import axios from "axios";
 import { buildChartPayload } from "./chart-payload";
 import { getBotUniverse } from "./bot-universe";
+import { loadIndexSleeve } from "./index-sleeve";
 import { loadPlaybookDocument, savePlaybookDocument } from "./playbook-store";
 
 const PORT = parseInt(process.argv[2] ?? "3847", 10);
@@ -111,6 +112,14 @@ const server = http.createServer(async (req, res) => {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       sendJson(res, 502, { error: message });
+    }
+    return;
+  }
+  if (req.method === "GET" && req.url?.startsWith("/api/index-sleeve")) {
+    try {
+      sendJson(res, 200, await loadIndexSleeve(new URL(req.url, `http://127.0.0.1:${PORT}`).searchParams.get("symbol")));
+    } catch (err: unknown) {
+      sendJson(res, 502, { error: err instanceof Error ? err.message : String(err) });
     }
     return;
   }

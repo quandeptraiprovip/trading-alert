@@ -3710,6 +3710,10 @@ body.is-width-dragging * {
   background: var(--surface);
 }
 
+.tv-topbar a {
+  text-decoration: none;
+}
+
 .tv-sep {
   flex: none;
   width: 1px;

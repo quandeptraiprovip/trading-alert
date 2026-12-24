@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#131722" />
+    <title>SPY / QQQ · luật đường 200 ngày</title>
+    <link rel="preconnect" href="https://unpkg.com" />
+    <link rel="stylesheet" href="/styles.css" />
+    <style>
+      body { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+      .ix-top { display: flex; align-items: center; gap: 4px; min-height: 46px; padding: 0 8px; background: var(--surface); }
+      .ix-top a { text-decoration: none; }
+      .ix-top [aria-pressed="true"] { background: var(--surface-soft); color: #f0f3fa; font-weight: 600; }
+      .ix-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 4px; padding-top: 4px; }
+      .ix-main { position: relative; min-width: 0; background: var(--surface); }
+      #ix-chart { position: absolute; inset: 0; }
+      .ix-legend { position: absolute; z-index: 3; top: 8px; left: 12px; right: 80px; margin: 0; pointer-events: none; color: var(--text-soft); font-size: 13px; }
+      .ix-legend i { display: inline-block; width: 14px; height: 3px; margin: 0 5px 3px 10px; background: var(--amber); }
+      .ix-legend i.is-hold { background: #22ab94; }
+      .ix-side { min-width: 0; overflow-y: auto; padding: 14px; background: var(--surface); }
+      .ix-side h1 { margin: 0 0 6px; font-size: 20px; text-wrap: balance; }
+      .ix-side h2 { margin: 20px 0 6px; color: #f0f3fa; font-size: 14px; }
+      .ix-side p { margin: 0 0 8px; color: var(--text-soft); line-height: 1.5; }
+      .ix-trades { width: 100%; border-collapse: collapse; font-size: 13px; }
+      .ix-trades th { padding: 4px 0; color: var(--muted); font-weight: 500; text-align: left; }
+      .ix-trades td { padding: 0; border-top: 1px solid var(--border); }
+      .ix-trades th:last-child, .ix-trades td:last-child { text-align: right; }
+      .ix-trades button { width: 100%; padding: 8px 0; border: 0; background: none; text-align: left; }
+      .ix-trades button:hover { color: #f0f3fa; text-decoration: underline; }
+      .is-up { color: #22ab94; }
+      .is-down { color: #f7525f; }
+      @media (max-width: 800px) {
+        body { height: auto; overflow: auto; }
+        .ix-body { display: block; }
+        .ix-main { height: 56dvh; }
+        .ix-side { overflow: visible; }
+      }
+    </style>
+    <script defer src="https://unpkg.com/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js"></script>
+    <script defer src="/chi-so.js"></script>
+  </head>
+  <body>
+    <header class="ix-top">
+      <a class="tv-text-button" href="/">← BTC / Vàng</a>
+      <span class="tv-sep" aria-hidden="true"></span>
+      <button class="tv-text-button" type="button" data-symbol="SPY" aria-pressed="true">SPY</button>
+      <button class="tv-text-button" type="button" data-symbol="QQQ" aria-pressed="false">QQQ</button>
+    </header>
+    <main class="ix-body">
+      <section class="ix-main" aria-label="Biểu đồ nến ngày">
+        <p class="ix-legend"><span id="ix-ohlc">Nến ngày</span><br />Đường 200 ngày:<i class="is-hold"></i>đang giữ<i></i>đứng ngoài</p>
+        <div id="ix-chart"></div>
+      </section>
+      <aside class="ix-side" aria-live="polite">
+        <h1 id="ix-state">Đang tải…</h1>
+        <p id="ix-next"></p>
+        <p>Chỉ để xem. Bot chưa đặt lệnh nào theo luật này.</p>
+        <h2>Các lần giữ</h2>
+        <p id="ix-sum"></p>
+        <table class="ix-trades">
+          <thead><tr><th>Từ → đến</th><th>Lời / lỗ</th></tr></thead>
+          <tbody id="ix-trades"></tbody>
+        </table>
+        <h2>Cách đọc</h2>
+        <p>Phiên đóng trên đường 200 ngày thì mua ở giá mở cửa phiên sau. Đóng dưới thì bán ở giá mở cửa phiên sau. Luật này không có SL.</p>
+        <p>Giá là của quỹ ETF ở Mỹ, đã cộng cổ tức nên nến cũ thấp hơn giá in trên sàn lúc đó. Lời lỗ chưa trừ phí và lãi vay.</p>
+      </aside>
+    </main>
+  </body>
+</html>

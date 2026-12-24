@@ -17,6 +17,7 @@
     "test:h4-trend": "ts-node test-h4-trend.ts",
     "test:h4-limit": "ts-node test-h4-trend-limit.ts",
     "test:chart-bot-trades": "ts-node test-chart-bot-trades.ts",
+    "test:index-sleeve": "ts-node test-index-sleeve.ts",
     "test:key-volume": "ts-node test-key-volume.ts",
     "test:fxdream-live": "ts-node test-fxdream-live.ts",
     "test:fxdream": "ts-node test-fxdream-v2.ts",

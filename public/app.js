@@ -192,16 +192,26 @@ const FXDREAM_FUNNEL_STAGES = [
   },
 ];
 
-/** Năm lớp hiển thị đang xếp chồng trên chart, theo đúng thứ tự z-index trong CSS. */
+/** Các lớp hiển thị đang xếp chồng trên chart, theo đúng thứ tự z-index trong CSS. */
 const CHART_LAYER_DEFS = [
   { key: "position", label: "Vị thế đang chọn", hint: "vùng vị thế · chỉ ghi số R" },
   { key: "keys", label: "Vùng key volume", hint: "đường key và nhãn ×volume" },
   { key: "evidence", label: "Soi bằng chứng", hint: "sáng lên khi rê chuột ở bảng phải" },
   { key: "draw", label: "Hình vẽ tay", hint: "vùng phản ứng và đường tự vẽ" },
+  { key: "authorVolume", label: "Cây volume kiểu FX Dream", hint: "vàng đậm: cây nổi bật nhất, kèm số lần so với mức thường · vàng nhạt: có kích vol" },
   { key: "rsi", label: "RSI 14", hint: "RSI Wilder dưới volume · mốc 30/70" },
 ];
 // Cùng chu kỳ với tín hiệu A của engine (KEY_VOLUME_CONFIG.rsiPeriod).
 const RSI_PERIOD = 14;
+/**
+ * Cây volume kiểu FX Dream, rút từ những cây tác giả chỉ trên màn hình M15 — chỉ để xem, không phải tín hiệu.
+ * Xem planning/fxdream-volume-from-screens-preregistration-2026-12-24.md.
+ */
+const AUTHOR_VOLUME = { lookback: 96, minMedianRatio: 5, minShareOfMax: 0.4, minRangeAtr: 1.5, atrBars: 1344, minBars: 300 };
+const AUTHOR_VOLUME_COLOR = "#f7a600";
+// Bậc nhạt "kích vol": đúng công thức chỉ báo Volume Spike tác giả cho xem ở video 6jH5vxKuBWk (13:57).
+const VOLUME_SPIKE = { lookback: 14, ratio: 2.5 };
+const VOLUME_SPIKE_COLOR = "rgba(255, 214, 120, 0.7)";
 const MIN_POSITION_WIDTH = 28;
 const COIN_META = {
   BTC: { name: "Bitcoin", mark: "₿", markClass: "is-btc" },
@@ -408,6 +418,7 @@ const state = {
   candleSeries: null,
   priceLineSeries: null,
   volumeSeries: null,
+  volumeMarkers: null,
   rsiSeries: null,
   candleMarkers: null,
   lineMarkers: null,
@@ -416,6 +427,10 @@ const state = {
   candles: [],
   candleIndexByTime: new Map(),
   volumeByTime: new Map(),
+  /** Giây mở nến → volume gấp mấy lần trung vị 96 nến trước; chỉ chứa cây đạt AUTHOR_VOLUME. */
+  authorVolume: new Map(),
+  /** Giây mở nến của các cây đạt VOLUME_SPIKE. */
+  volumeSpikes: new Set(),
   rsiByTime: new Map(),
   axisPriceLines: new Map(),
   marketMeta: { venue: "BINANCE", sourceLabel: "Binance Futures · 15m", instrumentType: "PERP", volumeUnit: "USDT" },
@@ -465,7 +480,7 @@ const state = {
   botTrades: [],
   botFilter: "all",
   funnelStage: FXDREAM_FUNNEL_STAGES.length - 1,
-  chartLayers: { position: true, keys: true, evidence: true, draw: true, rsi: true },
+  chartLayers: { position: true, keys: true, evidence: true, draw: true, authorVolume: true, rsi: true },
   layerMenuOpen: false,
   keyvolSettingsOpen: false,
   symbolMenuOpen: false,
@@ -892,13 +907,20 @@ function applyLiveKlineTick(k) {
     state.candleIndexByTime.set(timeSec, state.candles.length - 1);
   }
   state.volumeByTime.set(timeSec, candle.q);
+  const spikeBefore = state.authorVolume.get(timeSec);
+  const spike = authorVolumeRatio(state.candles, state.candles.length - 1);
+  if (spike) state.authorVolume.set(timeSec, spike);
+  else state.authorVolume.delete(timeSec);
+  if (spike !== spikeBefore) renderAuthorVolumeMarkers();
+  if (isVolumeSpike(state.candles, state.candles.length - 1)) state.volumeSpikes.add(timeSec);
+  else state.volumeSpikes.delete(timeSec);
 
   state.candleSeries.update({ time: timeSec, open: candle.o, high: candle.h, low: candle.l, close: candle.c });
   state.priceLineSeries?.update({ time: timeSec, value: candle.c });
   state.volumeSeries?.update({
     time: timeSec,
     value: candle.q,
-    color: candle.c >= candle.o ? "rgba(8, 153, 129, 0.5)" : "rgba(242, 54, 69, 0.5)",
+    color: volumeBarColor(candle),
   });
 
   if (state.candles.length > RSI_PERIOD) {
@@ -1150,6 +1172,7 @@ function initChart() {
     priceLineVisible: false,
     lastValueVisible: false,
   }, 0);
+  state.volumeMarkers = createSeriesMarkers(state.volumeSeries, []);
   state.chart.priceScale("volume", 0).applyOptions({ borderVisible: false, scaleMargins: { top: 0.8, bottom: 0 } });
 
   applyRsiLayout();
@@ -1480,6 +1503,13 @@ function setChartData(rawCandles, source) {
   state.candles = candles;
   state.candleIndexByTime = new Map(candles.map((candle, index) => [Math.floor(candle.t / 1000), index]));
   state.volumeByTime.clear();
+  state.authorVolume.clear();
+  state.volumeSpikes.clear();
+  candles.forEach((candle, i) => {
+    const ratio = authorVolumeRatio(candles, i);
+    if (ratio) state.authorVolume.set(Math.floor(candle.t / 1000), ratio);
+    if (isVolumeSpike(candles, i)) state.volumeSpikes.add(Math.floor(candle.t / 1000));
+  });
   const candleData = candles.map((candle) => ({
     time: Math.floor(candle.t / 1000),
     open: candle.o,
@@ -1495,7 +1525,7 @@ function setChartData(rawCandles, source) {
     const point = {
       time: Math.floor(candle.t / 1000),
       value: candle.q,
-      color: candle.c >= candle.o ? "rgba(8, 153, 129, 0.5)" : "rgba(242, 54, 69, 0.5)",
+      color: volumeBarColor(candle),
     };
     state.volumeByTime.set(point.time, point.value);
     return point;
@@ -1515,6 +1545,7 @@ function setChartData(rawCandles, source) {
   state.candleSeries.setData(candleData);
   state.priceLineSeries?.setData(lineData);
   state.volumeSeries.setData(volumeData);
+  renderAuthorVolumeMarkers();
   state.rsiSeries?.setData(rsiData);
   if (dom.statusbarCandleInfo) {
     dom.statusbarCandleInfo.textContent = `${candles.length.toLocaleString("vi-VN")} nến M15 · ${state.historyDays}D`;
@@ -1934,6 +1965,57 @@ function rsiSeries(candles, period) {
   return out;
 }
 
+/** Volume gấp mấy lần trung vị 96 nến trước nếu nến `i` đạt AUTHOR_VOLUME, không thì null. */
+function authorVolumeRatio(candles, i) {
+  const { lookback, minMedianRatio, minShareOfMax, minRangeAtr, atrBars, minBars } = AUTHOR_VOLUME;
+  if (i < minBars) return null;
+  const { q, h, l } = candles[i];
+  const before = candles.slice(i - lookback, i).map((candle) => candle.q).sort((a, b) => a - b);
+  const median = (before[lookback / 2 - 1] + before[lookback / 2]) / 2;
+  if (!(median > 0) || q < minMedianRatio * median || q < minShareOfMax * before[lookback - 1]) return null;
+  const start = Math.max(1, i - atrBars + 1);
+  let sum = 0;
+  for (let k = start; k <= i; k++) {
+    sum += Math.max(candles[k].h, candles[k - 1].c) - Math.min(candles[k].l, candles[k - 1].c);
+  }
+  return h - l >= (minRangeAtr * sum) / (i - start + 1) ? Math.round((q / median) * 10) / 10 : null;
+}
+
+function isVolumeSpike(candles, i) {
+  const { lookback, ratio } = VOLUME_SPIKE;
+  if (i < lookback) return false;
+  let sum = 0;
+  for (let k = i - lookback; k < i; k++) sum += candles[k].q;
+  return candles[i].q > (ratio * sum) / lookback;
+}
+
+function volumeBarColor(candle) {
+  const timeSec = Math.floor(candle.t / 1000);
+  if (state.chartLayers.authorVolume && state.authorVolume.has(timeSec)) return AUTHOR_VOLUME_COLOR;
+  if (state.chartLayers.authorVolume && state.volumeSpikes.has(timeSec)) return VOLUME_SPIKE_COLOR;
+  return candle.c >= candle.o ? "rgba(8, 153, 129, 0.5)" : "rgba(242, 54, 69, 0.5)";
+}
+
+/** Các cây cách nhau dưới 2 giờ là một cụm: tô vàng hết, chỉ gắn số ở cây cao nhất để nhãn không đè nhau. */
+function renderAuthorVolumeMarkers() {
+  const tallest = [];
+  let previousTime = -Infinity;
+  for (const [time, ratio] of state.chartLayers.authorVolume ? state.authorVolume : []) {
+    const last = tallest.at(-1);
+    if (time - previousTime >= 7200) tallest.push([time, ratio]);
+    else if (state.volumeByTime.get(time) > state.volumeByTime.get(last[0])) tallest[tallest.length - 1] = [time, ratio];
+    previousTime = time;
+  }
+  state.volumeMarkers?.setMarkers(tallest.map(([time, ratio]) => ({
+    time,
+    position: "aboveBar",
+    shape: "arrowDown",
+    color: AUTHOR_VOLUME_COLOR,
+    size: 0.6,
+    text: `${ratio.toLocaleString("vi-VN", { maximumFractionDigits: 0 })}×`,
+  })));
+}
+
 function applyChartLayers() {
   for (const def of CHART_LAYER_DEFS) {
     chartLayerNode(def.key)?.classList.toggle("is-layer-off", !state.chartLayers[def.key]);
@@ -1970,6 +2052,14 @@ function toggleChartLayer(key) {
   state.chartLayers[key] = !state.chartLayers[key];
   renderLayerMenu();
   if (key === "position") scheduleOverlayRender(ORDER_OVERLAY);
+  if (key === "authorVolume") {
+    state.volumeSeries?.setData(state.candles.map((candle) => ({
+      time: Math.floor(candle.t / 1000),
+      value: candle.q,
+      color: volumeBarColor(candle),
+    })));
+    renderAuthorVolumeMarkers();
+  }
   if (key === "rsi") {
     applyRsiLayout();
     scheduleOverlayRender();
@@ -4875,6 +4965,7 @@ function changeSymbol(nextSymbol) {
   state.priceLineSeries?.setData([]);
   state.lineMarkers?.setMarkers([]);
   state.volumeSeries?.setData([]);
+  state.volumeMarkers?.setMarkers([]);
   state.rsiSeries?.setData([]);
   updateInstrumentUi();
   loadDraftPlans();
